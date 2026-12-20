@@ -140,7 +140,7 @@ export default function PhysicsGraphLab(){
   const vmax=niceMax(Math.max(...samples.map(vAt)));
   const xmax=niceMax(Math.max(...samples.map(xAt)));
 
-  const W=300,H=150,x0=42,y0=118,px1=290,py0=12;
+  const W=340,H=160,x0=46,y0=126,px1=326,py0=30;
   const toX=(tm:number)=>x0+(Math.min(tm,tEnd)/tEnd)*(px1-x0);
   const toVY=(val:number)=>y0-(Math.min(Math.max(0,val),vmax)/vmax)*(y0-py0);
   const toXY=(val:number)=>y0-(Math.min(Math.max(0,val),xmax)/xmax)*(y0-py0);
@@ -153,13 +153,22 @@ export default function PhysicsGraphLab(){
   const xPath=curve(xAt,toXY);
   const curX=toX(t),curVY=toVY(v),curXY=toXY(x);
 
-  const xTicks=[0.25,0.5,0.75,1].map(f=>({pos:x0+f*(px1-x0),label:fa(tEnd*f,tEnd<1?2:1)}));
-  const vTicks=[0.5,1].map(f=>({pos:y0-f*(y0-py0),label:fa(vmax*f,vmax<4?1:0)}));
-  const xTicksY=[0.5,1].map(f=>({pos:y0-f*(y0-py0),label:fa(xmax*f,xmax<4?1:0)}));
+  const tickFmt=(v:number)=>{
+    if(v===0)return '۰';
+    const abs=Math.abs(v);
+    if(abs<0.01)return fa(v,3);
+    if(abs<1)return fa(v,2);
+    if(abs<10)return fa(v,abs%1===0?0:1);
+    if(abs<100)return fa(v,abs%1===0?0:1);
+    return fa(v,0);
+  };
+  const xTicks=[0.25,0.5,0.75,1].map(f=>({pos:x0+f*(px1-x0),label:tickFmt(Number((tEnd*f).toFixed(2)))}));
+  const vTicks=[0.5,1].map(f=>({pos:y0-f*(y0-py0),label:tickFmt(Number((vmax*f).toFixed(2)))}));
+  const xTicksY=[0.5,1].map(f=>({pos:y0-f*(y0-py0),label:tickFmt(Number((xmax*f).toFixed(2)))}));
 
   const missionDone=mission&&hasRun&&a<0&&t>=tEnd-1e-3;
-  const areaAnnotationX=Math.min(Math.max(curX-66,52),176);
-  const areaAnnotationY=Math.max(curVY-28,py0+2);
+  const areaAnnotationX=px1-98;
+  const areaAnnotationY=y0-30;
 
   return <section className="lab-module">
     <div className="lab-topbar">
@@ -244,12 +253,12 @@ export default function PhysicsGraphLab(){
             </g>;
           })}
 
-          {/* legend */}
-          <g transform={`translate(52 ${VB_H-22})`}>
+          {/* legend — laid out from the right edge so RTL labels never collide with their swatch */}
+          <g transform={`translate(${VB_W - 40} ${VB_H-14})`}>
             {([['#10B981','نیروی عمودی N',false],['#F43F5E','اصطکاک fₖ',false],['#F59E0B','وزن mg',false],['#3B66F5','تجزیهٔ mg',true]] as Array<[string,string,boolean]>).map(([c,lb,d],i)=>
-              <g key={lb} transform={`translate(${i*176} 0)`}>
-                <line x1="0" y1="0" x2="20" y2="0" stroke={c} strokeWidth="3" strokeLinecap="round" strokeDasharray={d?'4 3':undefined}/>
-                <text x="27" y="4" style={{fontSize:10.5,fill:'var(--muted)'}}>{lb}</text>
+              <g key={lb} transform={`translate(${-i*182} 0)`}>
+                <circle cx="0" cy="0" r="4" fill={c}/>
+                <text x="-11" y="4" textAnchor="start" direction="rtl" dominantBaseline="middle" style={{fontSize:10.5,fill:'var(--muted)'}}>{lb}</text>
               </g>)}
           </g>
         </svg>
@@ -279,10 +288,10 @@ export default function PhysicsGraphLab(){
               {vTicks.map(tk=><line key={tk.pos} x1={x0} y1={tk.pos} x2={px1} y2={tk.pos}/>)}
             </g>
             <path d={`M ${x0} ${y0} L ${px1} ${y0} M ${x0} ${y0} L ${x0} ${py0-4}`} className="pgx-axis" fill="none"/>
-            <text x={px1} y={y0-7} textAnchor="end" className="pgx-lab">زمان (s)</text>
-            <text x={x0-30} y={py0+2} className="pgx-lab">سرعت (m/s)</text>
-            {xTicks.map(tk=><text key={tk.pos} x={tk.pos} y={y0+13} textAnchor="middle" className="pgx-tick">{tk.label}</text>)}
-            {vTicks.map(tk=><text key={tk.pos} x={x0-6} y={tk.pos+3} textAnchor="end" className="pgx-tick">{tk.label}</text>)}
+            <text x={(x0 + px1) / 2} y={y0+29} textAnchor="middle" direction="rtl" className="pgx-lab">زمان (ثانیه)</text>
+            <text x={px1} y={12} textAnchor="end" className="pgx-lab">v (m/s)</text>
+            {xTicks.map(tk=><text key={tk.pos} x={tk.pos} y={y0+14} textAnchor="middle" className="pgx-tick">{tk.label}</text>)}
+            {vTicks.map(tk=><text key={tk.pos} x={x0-7} y={tk.pos+3.5} textAnchor="end" className="pgx-tick">{tk.label}</text>)}
             <text x={x0-6} y={y0+3} textAnchor="end" className="pgx-tick">{fa(0)}</text>
             <path d={`${vPath} L ${curX.toFixed(1)} ${y0} L ${x0} ${y0} Z`} className="pgx-area"/>
             <path d={vPath} className="pgx-curve"/>
@@ -301,10 +310,10 @@ export default function PhysicsGraphLab(){
               {xTicksY.map(tk=><line key={tk.pos} x1={x0} y1={tk.pos} x2={px1} y2={tk.pos}/>)}
             </g>
             <path d={`M ${x0} ${y0} L ${px1} ${y0} M ${x0} ${y0} L ${x0} ${py0-4}`} className="pgx-axis" fill="none"/>
-            <text x={px1} y={y0-7} textAnchor="end" className="pgx-lab">زمان (s)</text>
-            <text x={x0-30} y={py0+2} className="pgx-lab">مکان (m)</text>
-            {xTicks.map(tk=><text key={tk.pos} x={tk.pos} y={y0+13} textAnchor="middle" className="pgx-tick">{tk.label}</text>)}
-            {xTicksY.map(tk=><text key={tk.pos} x={x0-6} y={tk.pos+3} textAnchor="end" className="pgx-tick">{tk.label}</text>)}
+            <text x={(x0 + px1) / 2} y={y0+29} textAnchor="middle" direction="rtl" className="pgx-lab">زمان (ثانیه)</text>
+            <text x={px1} y={12} textAnchor="end" className="pgx-lab">x (m)</text>
+            {xTicks.map(tk=><text key={tk.pos} x={tk.pos} y={y0+14} textAnchor="middle" className="pgx-tick">{tk.label}</text>)}
+            {xTicksY.map(tk=><text key={tk.pos} x={x0-7} y={tk.pos+3.5} textAnchor="end" className="pgx-tick">{tk.label}</text>)}
             <text x={x0-6} y={y0+3} textAnchor="end" className="pgx-tick">{fa(0)}</text>
             <path d={xPath} className="pgx-curve"/>
             <line x1={curX} y1={py0} x2={curX} y2={y0} className="pgx-cursor"/>
