@@ -150,17 +150,7 @@ export function LessonPage() {
 /*  /lab                                                               */
 /* ================================================================== */
 export function LabPage() {
-  const activeChapter = useActiveChapter();
-  return <div className="ws">
-    <div className="page-bar">
-      <div className="page-bar-title">
-        <h1>آزمایشگاه مجازی</h1>
-        <span className="page-sub">با سه شبیه‌سازی تعاملی، مفهوم را با آزمایش کشف کنید.</span>
-      </div>
-      <div className="page-bar-tools">
-        <span className="chapter-pill" title={activeChapter?.title}><i /><span>فصل فعال · {activeChapter?.title || 'فصل آغازین'}</span></span>
-      </div>
-    </div>
+  return <div className="ws lab-page">
     <EmbeddedLab />
   </div>;
 }
@@ -350,7 +340,7 @@ export function SolverPage() {
     else goStage(stage + 1);
   };
 
-  return <div className="ws" style={{maxWidth: 1120}}>
+  return <div className="ws">
     <div className="page-bar">
       <div className="page-bar-title">
         <h1>تست و حل متحرک</h1>
@@ -488,7 +478,7 @@ export function NahaeiPage() {
   const R = 46;
   const C = 2 * Math.PI * R;
 
-  return <div className="ws" style={{maxWidth: 1180}}>
+  return <div className="ws">
     <div className="page-bar">
       <div className="page-bar-title">
         <h1>امتحان نهایی ۶۰٪</h1>
@@ -590,7 +580,7 @@ export function SpeedPage() {
   const [category, K] = useState('عبارات زیست');
   const [rating, R] = useState('');
   const tabs = ['باشگاه محاسبات ذهنی', 'تریاژ ۱۰ ثانیه‌ای', 'سنجش زمان تفکیکی', 'خزانه حفظیات و مرور هوشمند'];
-  return <div className="ws" style={{maxWidth: 1060}}>
+  return <div className="ws">
     <div className="page-bar">
       <div className="page-bar-title">
         <h1>سرعت و مرور</h1>

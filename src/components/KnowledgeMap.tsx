@@ -3,7 +3,11 @@ import {useCallback, useEffect, useMemo, useRef, useState, type CSSProperties} f
 import {useRouter, useSearchParams} from 'next/navigation';
 import {
   Atom, FlaskConical, Sigma, Shapes, Network, Dna, Mountain,
-  Plus, Minus, RotateCcw, Link2, X, BookOpen, Activity, ArrowLeft, Play,
+  Waves, Magnet, BatteryCharging, Rocket, ChartLine, TrendingUp,
+  Triangle, Circle, GitBranch, Shuffle, Dices, PieChart, Beaker, TestTube,
+  FunctionSquare, Spline, Ruler, Layers, Microscope, Leaf, Wind, Droplets,
+  Compass, Orbit, Gauge, Scale, TreePine, ChartSpline, Binary, Activity,
+  Plus, Minus, RotateCcw, Link2, X, BookOpen, ArrowLeft, ArrowDown, Play,
 } from 'lucide-react';
 import type {LucideIcon} from 'lucide-react';
 import {chapters, connections, type Track} from '@/data/curriculum-graph';
@@ -57,15 +61,16 @@ const GRADE_NAME: Record<number, string> = {10: 'دهم', 11: 'یازدهم', 12
 const GRADE_ORDER: Array<12 | 11 | 10> = [12, 11, 10];
 
 /* world geometry (world units, zoom = 1) */
-const PITCH_X = 176;   // >= 175px horizontal rhythm
-const PITCH_Y = 190;   // >= 185px vertical rhythm
-const NODE_W = 158;
-const PAD_X = 72;
-const BAND_HEAD = 50;
-const BAND_PAD = 24;
-const WORLD_TOP = 24;
-const WORLD_BOTTOM = 16;
-const RING_R = 34;    // anchor radius around the emblem (icon edge, never over text)
+const PITCH_X = 134;   // horizontal rhythm (node box 126 + 8 gutter)
+const PITCH_Y = 142;   // vertical rhythm between wrap rows
+const NODE_W = 126;    // label box width (title capped at 116px)
+const PAD_X = 34;      // gutter on each map edge
+const BAND_HEAD = 32;  // room above each band for its sticky-style label
+const BAND_PAD = 14;
+const WORLD_TOP = 10;
+const WORLD_BOTTOM = 12;
+const RING_R = 27;     // anchor radius around the emblem (icon edge, never over text)
+const THREE_LINES = /[،,]/; // titles with a comma may wrap to 3 lines
 
 const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v));
 const fa = (v: number | string) => toPersianDigits(v);
@@ -82,39 +87,135 @@ export function familyOf(c: {subject: string}): Family {
 }
 
 /* ------------------------------------------------------------------ */
-/*  Layout engine (filters + 3 elevation bands + subject clusters)     */
+/*  Per-chapter icon mapping (expressive, topic-specific)              */
+/* ------------------------------------------------------------------ */
+
+const ICON_RULES: Array<[RegExp, LucideIcon]> = [
+  // physics
+  [/اندازه‌گیری/, Gauge],
+  [/انرژی/, Rocket],
+  [/ویژگی‌های فیزیکی/, Scale],
+  [/الکتریسیته/, BatteryCharging],
+  [/جریان الکتریکی/, Activity],
+  [/مغناطیس/, Magnet],
+  [/حرکت بر خط/, ChartLine],
+  [/دینامیک/, Layers],
+  [/نوسان/, Waves],
+  // chemistry
+  [/کیهان/, Orbit],
+  [/گازها/, Wind],
+  [/آب، آهنگ/, Droplets],
+  [/هدایای زمینی/, Beaker],
+  [/غذای سالم/, Leaf],
+  [/پوشاک/, Layers],
+  [/مولکول‌ها/, Microscope],
+  [/آسایش و رفاه/, FlaskConical],
+  [/جلوه‌ای از هنر/, Compass],
+  // mathematics
+  [/مجموعه/, Shuffle],
+  [/مثلثات/, Waves],
+  [/توان‌های گویا|عبارت‌های جبری/, FunctionSquare],
+  [/معادله و نامعادله/, Scale],
+  [/^تابع$|^تابع\s/, ChartSpline],
+  [/شمارش/, Dices],
+  [/آمار/, PieChart],
+  [/جبر و معادله/, FunctionSquare],
+  [/حد و پیوستگی|^حد$|حدهای نامتناهی/, TrendingUp],
+  [/مشتق/, Spline],
+  [/نمایی و لگاریتمی/, TrendingUp],
+  [/هندسه تحلیلی/, Ruler],
+  [/احتمال/, Dices],
+  // geometry
+  [/ترسیم/, Compass],
+  [/تالس/, Triangle],
+  [/تشابه/, Shapes],
+  [/تبدیل/, Layers],
+  [/دایره/, Circle],
+  [/روابط طولی/, Ruler],
+  // discrete
+  [/نظریه اعداد/, Binary],
+  [/گراف/, GitBranch],
+  [/ترکیبیات/, Dices],
+  // biology
+  [/دنیای زنده/, Leaf],
+  [/گوارش/, Beaker],
+  [/تبادلات گازی/, Wind],
+  [/گردش مواد/, Activity],
+  [/تنظیم اسمزی/, Droplets],
+  [/از یاخته تا گیاه|جذب و انتقال/, TreePine],
+  [/تنظیم عصبی/, Network],
+  [/حواس/, Orbit],
+  [/دستگاه حرکتی/, Ruler],
+  [/تنظیم شیمیایی/, TestTube],
+  [/ایمنی/, Scale],
+  [/تقسیم یاخته/, Dna],
+  [/تولیدمثل/, Leaf],
+  [/پاسخ گیاهان/, TreePine],
+  [/مولکول‌های اطلاعاتی/, Dna],
+  [/جریان اطلاعات/, GitBranch],
+  [/انتقال اطلاعات/, GitBranch],
+  [/تغییر در اطلاعات/, Shuffle],
+  [/از ماده به انرژی|از انرژی به ماده/, Activity],
+  [/فناوری‌های نوین/, Microscope],
+  [/رفتارهای جانوران/, Compass],
+  // geology
+  [/آفرینش کیهان/, Orbit],
+  [/منابع معدنی/, Mountain],
+  [/سرچشمه زندگی/, Droplets],
+  [/سازه‌های مهندسی/, Ruler],
+  [/زیست‌محیطی/, Leaf],
+];
+
+export function iconFor(c: {title: string; subject: string}): LucideIcon {
+  for (const [re, Icon] of ICON_RULES) if (re.test(c.title)) return Icon;
+  return FAMILY_META[familyOf(c)].Icon;
+}
+
+/* ------------------------------------------------------------------ */
+/*  Layout engine (filters + 3 open elevation bands + topic clusters)  */
 /* ------------------------------------------------------------------ */
 
 type LaidNode = Chapter & {family: Family; x: number; y: number; band: number; order: number};
-type LaidBand = {grade: 12 | 11 | 10; cols: number; bandTop: number; bandH: number; placed: LaidNode[]};
+type LaidBand = {grade: 12 | 11 | 10; cols: number; rows: number; bandTop: number; bandH: number; placed: LaidNode[]};
 type Layout = {rows: number; W: number; H: number; bands: LaidBand[]; nodes: LaidNode[]};
 
-export function buildLayout(list: Chapter[], rows: number): Layout {
+/**
+ * Lay chapters out into the three grade bands. Each band picks the smallest number of rows
+ * that keeps its clustered columns inside `maxCols`, so wide screens get compact, balanced
+ * bands and the default camera can stay near 1:1 (crisp chapter text).
+ */
+export function buildLayout(list: Chapter[], maxCols: number): Layout {
   const track: Track = list[0]?.track || 'math';
-  const bandH = BAND_HEAD + rows * PITCH_Y + BAND_PAD;
-  const rawBands = GRADE_ORDER.map(grade => {
+  const bandsData = GRADE_ORDER.map(grade => {
     const items = list.filter(c => c.grade === grade);
     const fams = FAMILY_ORDER[track].filter(f => items.some(c => familyOf(c) === f));
-    let colBase = 0;
-    const placed: Array<{c: Chapter; family: Family; col: number; row: number; order: number}> = [];
-    let order = 0;
-    fams.forEach(family => {
-      const group = items.filter(c => familyOf(c) === family);
-      const cols = Math.max(1, Math.ceil(group.length / rows));
-      group.forEach((c, j) => {
-        const localCol = Math.min(cols - 1, Math.floor(j / rows));
-        placed.push({c, family, col: colBase + localCol, row: j % rows, order: order++});
+    let rows = 1, cols = 99;
+    let placed: Array<{c: Chapter; family: Family; col: number; row: number; order: number}> = [];
+    for (; rows <= 8; rows++) {
+      let colBase = 0;
+      placed = [];
+      let order = 0;
+      fams.forEach(family => {
+        const group = items.filter(c => familyOf(c) === family);
+        const c = Math.max(1, Math.ceil(group.length / rows));
+        group.forEach((ch, j) => {
+          placed.push({c: ch, family, col: colBase + Math.min(c - 1, Math.floor(j / rows)), row: j % rows, order: order++});
+        });
+        colBase += c;
       });
-      colBase += cols;
-    });
-    return {grade, cols: colBase, placed};
+      cols = colBase;
+      if (cols <= maxCols) break;
+    }
+    return {grade, cols, rows, placed};
   });
-  const totalCols = Math.max(1, ...rawBands.map(b => b.cols));
+  const totalCols = Math.max(1, ...bandsData.map(b => b.cols));
   const W = PAD_X * 2 + totalCols * PITCH_X;
-  const H = WORLD_TOP + rawBands.length * bandH + WORLD_BOTTOM;
+  let yCursor = WORLD_TOP;
   const nodes: LaidNode[] = [];
-  const bands: LaidBand[] = rawBands.map((b, bi) => {
-    const bandTop = WORLD_TOP + bi * bandH;
+  const bands: LaidBand[] = bandsData.map((b, bi) => {
+    const bandTop = yCursor;
+    const bandH = BAND_HEAD + b.rows * PITCH_Y + BAND_PAD;
+    yCursor += bandH;
     const placed: LaidNode[] = b.placed.map(p => {
       const x = W - PAD_X - (p.col + 0.5) * PITCH_X;
       const y = bandTop + BAND_HEAD + PITCH_Y / 2 + p.row * PITCH_Y;
@@ -122,38 +223,36 @@ export function buildLayout(list: Chapter[], rows: number): Layout {
       nodes.push(node);
       return node;
     });
-    return {grade: b.grade, cols: b.cols, bandTop, bandH, placed};
+    return {grade: b.grade, cols: b.cols, rows: b.rows, bandTop, bandH, placed};
   });
-  return {rows, W, H, bands, nodes};
+  const H = yCursor + WORLD_BOTTOM;
+  return {rows: Math.max(...bands.map(b => b.rows), 1), W, H, bands, nodes};
 }
 
-/** Try 1, 2 or 3 rows inside each band and keep the layout that fits the viewport best. */
+/** Pick the band-column budget whose width fills ~90–100% of the viewport at ~1:1 zoom. */
 export function pickLayout(list: Chapter[], vw: number, vh: number): Layout {
-  const availW = Math.max(240, vw - 28);
-  const availH = Math.max(240, vh - 150);
-  let best = buildLayout(list, 2);
-  let bestScale = -1;
-  for (const rows of [1, 2, 3]) {
-    const lay = buildLayout(list, rows);
-    const scale = Math.min(availW / lay.W, availH / lay.H);
-    if (scale > bestScale + 0.005) {
-      bestScale = scale;
-      best = lay;
-    }
+  const availW = Math.max(240, vw - 20);
+  const availH = Math.max(240, vh - 96);
+  let best: Layout | null = null;
+  let bestScore = -Infinity;
+  for (const maxCols of [4, 5, 6, 7, 8, 9, 10, 11, 12]) {
+    const lay = buildLayout(list, maxCols);
+    if (best && lay.W === best.W && lay.H === best.H) continue;
+    const box = contentBox(lay.nodes, lay.bands);
+    const z = Math.min(availW / box.bw, 1.06);
+    const ratioH = (box.bh * z) / availH; // >1 means the canvas scrolls vertically
+    // Prefer the biggest zoom that still fits most of the canvas; mild preference for no scroll.
+    const score = Math.min(z, 1.0) - Math.max(0, z - 1.0) * 0.6 - Math.max(0, ratioH - 1.25) * 0.35;
+    if (score > bestScore + 1e-4) { bestScore = score; best = lay; }
   }
-  return best;
+  return best!;
 }
 
 /* ------------------------------------------------------------------ */
 /*  Edge geometry                                                      */
 /* ------------------------------------------------------------------ */
 
-const LANE = 88; // centre of the free gutter between two chapter columns (PITCH_X/2)
-
-/** Prerequisite edge: leaves and enters the emblem ring on its side and travels in the
- *  free gutter between columns, so it never crosses a chapter title. */
-/** Path through a polyline with rounded corners (quadratic arcs). */
-function roundedRoute(points: Array<[number, number]>, r = 18): string {
+function roundedRoute(points: Array<[number, number]>, r = 16): string {
   const pts = points.filter((p, i) => i === 0 || Math.hypot(p[0] - points[i - 1][0], p[1] - points[i - 1][1]) > 0.5);
   let d = `M ${pts[0][0].toFixed(1)} ${pts[0][1].toFixed(1)}`;
   for (let i = 1; i < pts.length - 1; i++) {
@@ -178,8 +277,9 @@ export function prePath(a: {x: number; y: number}, b: {x: number; y: number}) {
     const s = dy >= 0 ? 1 : -1;
     const p1: [number, number] = [a.x, a.y + RING_R * s];
     const p2: [number, number] = [b.x, b.y - RING_R * s];
-    const lane = a.x - LANE; // gutter to the left of the column
-    return roundedRoute([p1, [lane, a.y], [lane, b.y], p2]);
+    // belly out into the gutter beside the column so the label stays clear
+    const bulge = 26 * s;
+    return `M ${p1[0].toFixed(1)} ${p1[1].toFixed(1)} C ${(a.x + bulge).toFixed(1)} ${p1[1].toFixed(1)}, ${(b.x + bulge).toFixed(1)} ${p2[1].toFixed(1)}, ${p2[0].toFixed(1)} ${p2[1].toFixed(1)}`;
   }
   const s = dx >= 0 ? 1 : -1;
   const adjacent = Math.abs(Math.abs(dx) - PITCH_X) < 40;
@@ -187,24 +287,30 @@ export function prePath(a: {x: number; y: number}, b: {x: number; y: number}) {
   if (adjacent && sameRow) {
     const p1 = {x: a.x + RING_R * s, y: a.y};
     const p2 = {x: b.x - RING_R * s, y: b.y};
-    return `M ${p1.x.toFixed(1)} ${p1.y.toFixed(1)} C ${(a.x + LANE * s).toFixed(1)} ${p1.y.toFixed(1)}, ${(b.x - LANE * s).toFixed(1)} ${p2.y.toFixed(1)}, ${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`;
+    const h = 44 * s;
+    return `M ${p1.x.toFixed(1)} ${p1.y.toFixed(1)} C ${(a.x + h).toFixed(1)} ${p1.y.toFixed(1)}, ${(b.x - h).toFixed(1)} ${p2.y.toFixed(1)}, ${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`;
   }
   if (adjacent) {
-    // Row wrap: dive into the gutter beside the source, travel vertically, then drop onto
-    // the target emblem from above (or below) at its centre line.
+    // Row wrap: arc out of the source emblem, travel in the gutter, then curve into the target emblem.
     const p1: [number, number] = [a.x + RING_R * s, a.y];
-    const lane = a.x + LANE * s;
+    const lane = a.x + 60 * s;
     const up = dy < 0;
-    const approachY = b.y + (up ? -(RING_R + 20) : (RING_R + 20));
+    const approachY = b.y + (up ? -(RING_R + 18) : (RING_R + 18));
     const ringY = b.y + (up ? -RING_R : RING_R);
     return roundedRoute([p1, [lane, a.y], [lane, approachY], [b.x, approachY], [b.x, ringY]]);
   }
-  // Grade transition: leave into the source-side gutter, cross to the target-side gutter and enter.
+  // Grade transition: gentle S-curve from the source emblem to the target emblem.
   const p1 = {x: a.x + RING_R * s, y: a.y};
   const p2 = {x: b.x - RING_R * s, y: b.y};
-  const laneA = a.x + LANE * s;
-  const laneB = b.x - LANE * s;
+  const laneA = a.x + 62 * s;
+  const laneB = b.x - 62 * s;
   return `M ${p1.x.toFixed(1)} ${p1.y.toFixed(1)} C ${laneA.toFixed(1)} ${p1.y.toFixed(1)}, ${laneB.toFixed(1)} ${p2.y.toFixed(1)}, ${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`;
+}
+
+function anchorRing(from: {x: number; y: number}, to: {x: number; y: number}) {
+  const dx = to.x - from.x, dy = to.y - from.y;
+  const len = Math.hypot(dx, dy) || 1;
+  return {x: from.x + (dx / len) * RING_R, y: from.y + (dy / len) * RING_R};
 }
 
 export function comboPath(a: {x: number; y: number}, b: {x: number; y: number}, centerX: number, obstacles: Array<{x: number; y: number}> = []) {
@@ -218,7 +324,7 @@ export function comboPath(a: {x: number; y: number}, b: {x: number; y: number}, 
   const cx = (p1.x + p2.x) / 2 + nx * bulge;
   const cy = (p1.y + p2.y) / 2 + ny * bulge;
   // Label anchor: sample the curve and keep the point with the most clearance from chapter
-  // emblems + title boxes (half-width 82, height centre-38..+100).
+  // emblems + title boxes (half-width 74, height centre-40..+96).
   let best = {x: (p1.x + 2 * cx + p2.x) / 4, y: (p1.y + 2 * cy + p2.y) / 4};
   let bestClear = -Infinity;
   for (let k = 0; k <= 12; k++) {
@@ -228,7 +334,7 @@ export function comboPath(a: {x: number; y: number}, b: {x: number; y: number}, 
     const y = u * u * p1.y + 2 * u * t * cy + t * t * p2.y;
     let clear = Infinity;
     for (const o of obstacles) {
-      const ddx = Math.max(0, Math.abs(x - o.x) - 84), ddy = Math.max(0, Math.abs(y - (o.y + 31)) - 88);
+      const ddx = Math.max(0, Math.abs(x - o.x) - 76), ddy = Math.max(0, Math.abs(y - (o.y + 28)) - 86);
       clear = Math.min(clear, Math.hypot(ddx, ddy));
     }
     const score = Math.min(clear, 70) - Math.abs(t - 0.5) * 26;
@@ -242,30 +348,30 @@ export function comboPath(a: {x: number; y: number}, b: {x: number; y: number}, 
   };
 }
 
-function anchorRing(from: {x: number; y: number}, to: {x: number; y: number}) {
-  const dx = to.x - from.x, dy = to.y - from.y;
-  const len = Math.hypot(dx, dy) || 1;
-  return {x: from.x + (dx / len) * RING_R, y: from.y + (dy / len) * RING_R};
+type Camera = {z: number; x: number; y: number; anim: boolean};
+
+/** Tight bounding box around the chapter emblems + labels, including the top band label. */
+function contentBox(list: LaidNode[], bands?: LaidBand[]) {
+  const minX = Math.min(...list.map(n => n.x)) - NODE_W / 2 - 8;
+  const maxX = Math.max(...list.map(n => n.x)) + NODE_W / 2 + 8;
+  let minY = Math.min(...list.map(n => n.y)) - RING_R - 30;
+  const maxY = Math.max(...list.map(n => n.y)) + 96;
+  if (bands) minY = Math.min(minY, bands[Math.min(...list.map(n => n.band))].bandTop + 2);
+  return {minX, maxX, minY, maxY, bw: Math.max(120, maxX - minX), bh: Math.max(120, maxY - minY)};
 }
 
-type Camera = {z: number; x: number; y: number; anim: boolean};
-type Box = {x: number; y: number};
-
-/** Compute the camera that frames `list` centred inside a w×h viewport. */
-export function fitCamera(list: LaidNode[], W: number, H: number, w: number, h: number, bandTops?: number[], animate = false): Camera {
-  const minX = Math.min(...list.map(n => n.x)) - NODE_W / 2 - 26;
-  const maxX = Math.max(...list.map(n => n.x)) + NODE_W / 2 + 26;
-  let minY = Math.min(...list.map(n => n.y)) - 46;
-  const maxY = Math.max(...list.map(n => n.y)) + 112;
-  const topBand = Math.min(...list.map(n => n.band));
-  if (bandTops) minY = Math.min(minY, bandTops[topBand] + 8);
-  const bw = Math.max(120, maxX - minX), bh = Math.max(120, maxY - minY);
-  const safeTop = h < 560 ? 60 : 78, safeBottom = h < 560 ? 78 : 88, safeSide = 12;
+/** Compute the camera that frames `list` at ~1:1. It fills the viewport width (crisp text);
+ *  when the canvas is taller than the viewport it anchors to the top and pans vertically. */
+export function fitCamera(list: LaidNode[], W: number, H: number, w: number, h: number, bandTops?: number[], animate = false, bands?: LaidBand[]): Camera {
+  const box = contentBox(list, bands ?? (bandTops ? bandTops.map(bandTop => ({bandTop, bandH: 0, grade: 10, cols: 0, rows: 1, placed: []})) : undefined));
+  const safeTop = h < 560 ? 52 : 62, safeBottom = h < 560 ? 64 : 56, safeSide = 10;
   const availW = Math.max(140, w - safeSide * 2), availH = Math.max(140, h - safeTop - safeBottom);
-  const z = clamp(Math.min(availW / bw, availH / bh), 0.18, 1.1);
-  const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
-  const targetCx = w / 2, targetCy = safeTop + availH / 2;
-  return {z, x: targetCx - w / 2 - (cx - W / 2) * z, y: targetCy - h / 2 - (cy - H / 2) * z, anim: animate};
+  const z = clamp(availW / box.bw, 0.2, 1.06);
+  const cx = (box.minX + box.maxX) / 2;
+  const contentH = box.bh * z;
+  const cy = contentH <= availH ? (box.minY + box.maxY) / 2 : box.minY + availH / (2 * z);
+  const targetCy = safeTop + availH / 2;
+  return {z, x: -((cx - W / 2) * z), y: targetCy - h / 2 - (cy - H / 2) * z, anim: animate};
 }
 
 /* ------------------------------------------------------------------ */
@@ -331,7 +437,7 @@ export default function KnowledgeMap({defaults}: {defaults?: MapDefaults} = {}) 
     const v = defaults?.vp;
     if (!v) return {z: 0.62, x: 0, y: 0, anim: false};
     const init = pickLayout(visible, v.w, v.h);
-    return fitCamera(init.nodes, init.W, init.H, v.w, v.h, init.bands.map(b => b.bandTop));
+    return fitCamera(init.nodes, init.W, init.H, v.w, v.h, init.bands.map(b => b.bandTop), false, init.bands);
   });
 
   const byId = useMemo(() => new Map(layout.nodes.map(n => [n.id, n])), [layout]);
@@ -415,7 +521,7 @@ export default function KnowledgeMap({defaults}: {defaults?: MapDefaults} = {}) 
   /* ---- camera helpers ---- */
   const fitToNodes = useCallback((list: LaidNode[], animate: boolean) => {
     if (!list.length || !vp.w) return;
-    setCamera(fitCamera(list, layout.W, layout.H, vp.w, vp.h, layout.bands.map(b => b.bandTop), animate));
+    setCamera(fitCamera(list, layout.W, layout.H, vp.w, vp.h, layout.bands.map(b => b.bandTop), animate, layout.bands));
   }, [vp.w, vp.h, layout]);
 
   const viewKey = `${track}|${filter}|${vp.w}x${vp.h}`;
@@ -449,8 +555,15 @@ export default function KnowledgeMap({defaults}: {defaults?: MapDefaults} = {}) 
     if (!el) return;
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
-      const r = el.getBoundingClientRect();
-      zoomAt(e.deltaY < 0 ? 1.14 : 1 / 1.14, e.clientX - r.left, e.clientY - r.top, false);
+      if (e.ctrlKey || e.metaKey) {
+        const r = el.getBoundingClientRect();
+        zoomAt(e.deltaY < 0 ? 1.12 : 1 / 1.12, e.clientX - r.left, e.clientY - r.top, false);
+        return;
+      }
+      // plain wheel / two-finger scroll pans the canvas (shift = horizontal)
+      const dx = e.shiftKey ? e.deltaY : e.deltaX;
+      const dy = e.shiftKey ? 0 : e.deltaY;
+      setCamera(cam => ({...cam, x: cam.x - dx, y: cam.y - dy, anim: false}));
     };
     el.addEventListener('wheel', onWheel, {passive: false});
     return () => el.removeEventListener('wheel', onWheel);
@@ -530,7 +643,7 @@ export default function KnowledgeMap({defaults}: {defaults?: MapDefaults} = {}) 
       const sx = vp.w / 2 + cam.x + (node.x - layout.W / 2) * cam.z;
       const sy = vp.h / 2 + cam.y + (node.y - layout.H / 2) * cam.z;
       const docked = vp.w < 900;
-      const minX = docked ? 56 : 348, maxX = vp.w - 64, minY = 96, maxY = docked ? vp.h * 0.5 : vp.h - 112;
+      const minX = docked ? 56 : 356, maxX = vp.w - 64, minY = 110, maxY = docked ? vp.h * 0.5 : vp.h - 112;
       let dx = 0, dy = 0;
       if (sx < minX) dx = minX - sx; else if (sx > maxX) dx = maxX - sx;
       if (sy < minY) dy = minY - sy; else if (sy > maxY) dy = maxY - sy;
@@ -584,13 +697,14 @@ export default function KnowledgeMap({defaults}: {defaults?: MapDefaults} = {}) 
   const filters = FILTERS[track];
 
   const compact = vp.w > 0 && vp.w < 900;
+  const needsPan = vp.h > 0 && contentBox(layout.nodes, layout.bands).bh * camera.z > vp.h - 70;
 
   const camTransform = `translate(${(vp.w / 2 + camera.x).toFixed(2)}px, ${(vp.h / 2 + camera.y).toFixed(2)}px) scale(${camera.z.toFixed(4)}) translate(${(-layout.W / 2).toFixed(1)}px, ${(-layout.H / 2).toFixed(1)}px)`;
 
   return (
     <section
       ref={viewport}
-      className={`km-viewport${dragging ? ' is-dragging' : ''}`}
+      className={`km-viewport${dragging ? ' is-dragging' : ''}${needsPan ? ' needs-pan' : ''}`}
       aria-label="نقشه دانش"
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
@@ -644,13 +758,13 @@ export default function KnowledgeMap({defaults}: {defaults?: MapDefaults} = {}) 
         {/* edges (prerequisites + combined notes) */}
         <svg className="km-edges" width={layout.W} height={layout.H} viewBox={`0 0 ${layout.W} ${layout.H}`} aria-hidden="true">
           <defs>
-            <marker id="kmArrow" viewBox="0 0 10 10" markerWidth="9" markerHeight="9" refX="8.2" refY="5" orient="auto" markerUnits="userSpaceOnUse">
+            <marker id="kmArrow" viewBox="0 0 10 10" markerWidth="8" markerHeight="8" refX="8.2" refY="5" orient="auto" markerUnits="userSpaceOnUse">
               <path d="M0 1.4 L9 5 L0 8.6 Z" fill="var(--km-arrow)" />
             </marker>
-            <marker id="kmArrowLit" viewBox="0 0 10 10" markerWidth="10" markerHeight="10" refX="8.2" refY="5" orient="auto" markerUnits="userSpaceOnUse">
+            <marker id="kmArrowLit" viewBox="0 0 10 10" markerWidth="9.5" markerHeight="9.5" refX="8.2" refY="5" orient="auto" markerUnits="userSpaceOnUse">
               <path d="M0 1.2 L9.4 5 L0 8.8 Z" fill="var(--map-lit)" />
             </marker>
-            <marker id="kmArrowAmber" viewBox="0 0 10 10" markerWidth="10" markerHeight="10" refX="8.2" refY="5" orient="auto" markerUnits="userSpaceOnUse">
+            <marker id="kmArrowAmber" viewBox="0 0 10 10" markerWidth="9.5" markerHeight="9.5" refX="8.2" refY="5" orient="auto" markerUnits="userSpaceOnUse">
               <path d="M0 1.2 L9.4 5 L0 8.8 Z" fill="var(--map-amber)" />
             </marker>
           </defs>
@@ -694,14 +808,15 @@ export default function KnowledgeMap({defaults}: {defaults?: MapDefaults} = {}) 
         {/* chapter emblems */}
         {layout.nodes.map(n => {
           const meta = FAMILY_META[n.family];
-          const Icon = meta.Icon;
+          const Icon = iconFor(n);
           const isDim = (!!lit && !lit.nodesLit.has(n.id)) || (focusBand !== null && n.band !== focusBand);
+          const wideTitle = THREE_LINES.test(n.title);
           return (
             <button
               key={n.id}
               type="button"
-              className={`km-node${selected === n.id ? ' is-selected' : ''}${hover === n.id ? ' is-hover' : ''}${isDim ? ' is-dim' : ''}`}
-              style={{left: n.x - NODE_W / 2, top: n.y - 34, width: NODE_W, '--c': meta.color} as CSSProperties}
+              className={`km-node${selected === n.id ? ' is-selected' : ''}${hover === n.id ? ' is-hover' : ''}${isDim ? ' is-dim' : ''}${wideTitle ? ' is-wide-title' : ''}`}
+              style={{left: n.x - NODE_W / 2, top: n.y - RING_R, width: NODE_W, '--c': meta.color} as CSSProperties}
               aria-pressed={selected === n.id}
               title={`${n.title} · ${n.subject}`}
               onClick={e => { e.stopPropagation(); selectNode(n.id); }}
@@ -711,11 +826,11 @@ export default function KnowledgeMap({defaults}: {defaults?: MapDefaults} = {}) 
               onBlur={() => setHover(h => (h === n.id ? '' : h))}
             >
               <span className="km-emblem-wrap">
-                <svg className="km-ring" viewBox="0 0 68 68" aria-hidden="true">
-                  <rect className="km-ring-track" x="2.5" y="2.5" width="63" height="63" rx="22" pathLength={100} />
-                  <rect className="km-ring-fill" x="2.5" y="2.5" width="63" height="63" rx="22" pathLength={100} strokeDasharray="0 100" />
+                <svg className="km-ring" viewBox="0 0 54 54" aria-hidden="true">
+                  <rect className="km-ring-track" x="2" y="2" width="50" height="50" rx="17" pathLength={100} />
+                  <rect className="km-ring-fill" x="2" y="2" width="50" height="50" rx="17" pathLength={100} strokeDasharray="0 100" />
                 </svg>
-                <span className="km-emblem"><Icon size={26} strokeWidth={2} /></span>
+                <span className="km-emblem"><Icon size={20} strokeWidth={2} /></span>
               </span>
               <strong className="km-title">{n.title}</strong>
               <small className="km-book">{n.subject}</small>
@@ -724,7 +839,7 @@ export default function KnowledgeMap({defaults}: {defaults?: MapDefaults} = {}) 
         })}
       </div>
 
-      {/* -------- preview card (clamped in viewport) -------- */}
+      {/* -------- preview card (fixed slot in the viewport) -------- */}
       {selectedNode && (
         <aside
           className={`km-card glass${compact ? ' is-docked' : ''}`}
@@ -781,6 +896,10 @@ export default function KnowledgeMap({defaults}: {defaults?: MapDefaults} = {}) 
           <ArrowLeft size={14} />
         </button>
       )}
+
+      <div className="km-scroll-hint glass" data-km-ui aria-hidden="true">
+        <ArrowDown size={13} />برای دیدن پایه‌های بعدی، نقشه را بکشید یا اسکرول کنید
+      </div>
 
       <div className="km-zoom glass" data-km-ui>
         <button type="button" className="km-zoom-icon" onClick={() => zoomAt(1.2, vp.w / 2, vp.h / 2, true)} aria-label="بزرگ‌نمایی" title="بزرگ‌نمایی">

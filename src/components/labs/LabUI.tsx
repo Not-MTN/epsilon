@@ -3,9 +3,10 @@ import type {CSSProperties,ReactNode} from 'react';
 import {Target,CircleCheck} from 'lucide-react';
 import {toPersianDigits} from '@/lib/persian';
 
-const minus=(s:string)=>s.replace('-','−');
+const MINUS='\u2212';
+const minus=(s:string)=>s.replace('-',MINUS);
 
-/** Format a number with Persian digits (and an optional minus sign). */
+/** Format a number with Persian digits (and an explicit Unicode minus sign). */
 export const fa=(value:number|string,digits=0):string=>{
   if(typeof value==='string'){
     const n=Number(value);
@@ -15,22 +16,35 @@ export const fa=(value:number|string,digits=0):string=>{
   return Number.isFinite(value)?toPersianDigits(minus(value.toFixed(digits))):'—';
 };
 
-/** Format a number as a Latin/physics value for <span dir="ltr">. */
+/** Persian digits for an LTR-isolated span (`dir="ltr"`), e.g. `t = ۱.۱۵ s`. */
+export const faLtr=(value:number|string,digits=0):string=>fa(value,digits);
+
+/** Persian digits with an LRM prefix so negative ticks read `−۳` (minus on the left) inside SVG. */
+export const faSigned=(value:number,digits=0):string=>{
+  if(!Number.isFinite(value))return '—';
+  const txt=fa(value,digits);
+  return value<0?`\u200E${txt}`:txt;
+};
+
+/** Format a number as Latin digits for `<span dir="ltr">` (axis math labels, equations). */
 export const ltr=(value:number|string,digits=0):string=>{
   const n=typeof value==='number'?value:Number(value);
   return Number.isFinite(n)?minus(n.toFixed(digits)):String(value);
 };
 
-export function LabModeToggle({mission,onChange}:{mission:boolean;onChange:(mission:boolean)=>void}){
-  return <div className="seg-toggle" role="tablist" aria-label="حالت آزمایشگاه">
-    <button role="tab" aria-selected={!mission} className={!mission?'active':''} onClick={()=>onChange(false)}>ماموریت آموزشی (کتاب درسی)</button>
-    <button role="tab" aria-selected={mission} className={mission?'active':''} onClick={()=>onChange(true)}>آزمایش آزاد</button>
+/** Persian-digit math text with a leading LRM, for `<text direction="ltr">` in SVG. */
+export const svgMath=(text:string):string=>`\u200E${text}`;
+
+export function LabModeToggle({mission,onChange,compact=false}:{mission:boolean;onChange:(mission:boolean)=>void;compact?:boolean}){
+  return <div className={`seg-toggle${compact?' compact':''}`} role="tablist" aria-label="حالت آزمایشگاه">
+    <button role="tab" aria-selected={mission} className={mission?'active':''} onClick={()=>onChange(true)}>ماموریت آموزشی</button>
+    <button role="tab" aria-selected={!mission} className={!mission?'active':''} onClick={()=>onChange(false)}>آزمایش آزاد</button>
   </div>;
 }
 
-export function LabMission({mission,children}:{mission:boolean;children:ReactNode}){
+export function LabMission({mission,title='ماموریت',children}:{mission:boolean;title?:string;children:ReactNode}){
   if(!mission)return null;
-  return <p className="lab-mission"><Target size={14}/><span>{children}</span></p>;
+  return <p className="lab-mission"><Target size={14}/><span><b>{title}:</b>{children}</span></p>;
 }
 
 export function MissionDone({show,title,children}:{show:boolean;title:string;children:ReactNode}){
@@ -38,8 +52,12 @@ export function MissionDone({show,title,children}:{show:boolean;title:string;chi
   return <div className="mission-done" role="status" aria-live="polite"><CircleCheck size={17}/><div><strong>{title}</strong>{children}</div></div>;
 }
 
-export function Chip({label,children,accent=false}:{label:string;children:ReactNode;accent?:boolean}){
-  return <span className={`lab-chip${accent?' accent':''}`}>{label}<b>{children}</b></span>;
+export function Chip({label='',children,accent=false,value}:{label?:string;children?:ReactNode;accent?:boolean;value?:string}){
+  return <span className={`lab-chip${accent?' accent':''}`}>
+    {value
+      ? <span dir="ltr" className="lab-chip-val">{value}</span>
+      : <>{label}<b>{children}</b></>}
+  </span>;
 }
 
 export function RangeCard({label,valueText,min,max,step,value,onChange}:{label:ReactNode;valueText:ReactNode;min:number;max:number;step:number;value:number;onChange:(v:number)=>void}){

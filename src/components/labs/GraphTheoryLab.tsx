@@ -5,7 +5,7 @@ import {LabMission,LabModeToggle,MissionDone,fa} from './LabUI';
 
 type Pt={x:number;y:number};
 const LABELS='ABCDEFGHIJKLMNOPQRSTUVWXYZ';
-const W=560,H=360,R=22,MIN_D=64,EDGE_D=96;
+const W=600,H=380,R=22,MIN_D=64,EDGE_D=96;
 
 const SAMPLE:Pt[]=[
   {x:110,y:96},{x:280,y:74},{x:450,y:108},
@@ -15,15 +15,17 @@ const SAMPLE_EDGES:[number,number][]=[[0,1],[1,2],[1,6],[2,6],[2,3],[3,4],[4,5],
 
 const clamp=(x:number,min:number,max:number)=>Math.max(min,Math.min(max,x));
 
-export default function GraphTheoryLab(){
-  const [mission,M]=useState(false);
+export default function GraphTheoryLab(controlled:{mission?:boolean;onMission?:(v:boolean)=>void}={}){
+  const [missionLocal,Mlocal]=useState(true);
+  const mission=controlled.mission??missionLocal;
+  const M=(v:boolean)=>{ if(controlled.onMission) controlled.onMission(v); else Mlocal(v); };
+  const controlledMode=controlled.mission!==undefined;
   const [vertices,V]=useState<Pt[]>(SAMPLE);
   const [edges,E]=useState<[number,number][]>(SAMPLE_EDGES);
   const [picked,P]=useState<number|null>(null);
   const [drag,G]=useState<number|null>(null);
   const movedRef=useRef(false);
   const [done,DONE]=useState(false);
-  const [hint,SH]=useState('برای جابه‌جایی، رأس را بکشید؛ برای ساخت یا حذف یال دو رأس را پشت‌سرهم انتخاب کنید.');
   const svgRef=useRef<SVGSVGElement>(null);
 
   const degree=vertices.map((_,i)=>edges.filter(e=>e[0]===i||e[1]===i).length);
@@ -137,12 +139,14 @@ export default function GraphTheoryLab(){
     if(wasMoved){SH('رأس جابه‌جا شد.');setTimeout(()=>{movedRef.current=false},0);}
   };
 
+  const SH=(_msg:string)=>{};
   return <section className="lab-module">
-    <div className="lab-topbar">
+    {!controlledMode&&<div className="lab-topbar">
       <LabModeToggle mission={mission} onChange={v=>{M(v);DONE(false)}}/>
-      <p className="lab-hint">روی فضای خالی کلیک کنید تا رأس اضافه شود؛ دو رأس را برای وصل کردن انتخاب کنید.</p>
-    </div>
-    <LabMission mission={mission}>ماموریت: یال‌ها را تغییر دهید و کشف کنید چرا تعداد رأس‌های با درجهٔ فرد همیشه زوج است.</LabMission>
+    </div>}
+    <LabMission mission={mission} title="ماموریت">
+      یال‌ها را تغییر دهید و کشف کنید چرا تعداد رأس‌های با درجهٔ فرد همیشه زوج است. با کلیک روی فضای خالی رأس بسازید و با دو کلیک پشت‌سرهم روی دو رأس، یال را وصل یا حذف کنید.
+    </LabMission>
 
     <div className="lab-panel">
       <div className="gt-toolbar">
@@ -245,7 +249,6 @@ export default function GraphTheoryLab(){
         </div>
         <span className={`hs-odd${oddCount%2===1?' warn':''}`}>رأس‌های با درجهٔ فرد: {fa(oddCount)} {oddCount%2===0?'· زوج ✓':'· باید زوج باشد!'}</span>
       </div>
-      <p className="lab-hint" style={{marginTop:8}}>{hint}</p>
 
       <MissionDone show={mission&&done&&oddCount%2===0&&edges.length>0} title="کشف شد!">
         در این گراف <span dir="ltr">{fa(vertices.length)}</span> رأس و <span dir="ltr">{fa(edges.length)}</span> یال داریم؛ مجموع درجه‌ها <span dir="ltr">{fa(sumDeg)}</span> برابر <span dir="ltr">۲ × {fa(edges.length)}</span> است و تعداد رأس‌های فرد (<span dir="ltr">{fa(oddCount)}</span>) همیشه زوج است — چون هر یال دو سر دارد و سهم آن در مجموع درجه‌ها ۲ است.
