@@ -221,7 +221,7 @@ export default function GraphTheoryLab(controlled:{mission?:boolean;onMission?:(
               role="button" tabIndex={0} aria-label={`رأس ${label}، درجه ${fa(deg)}`}
               onKeyDown={ev=>{if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();handleVertexClick(i);}}}>
               <circle r={R+13} className="halo"/>
-              <circle r={R+1.5} cy="3" fill="#0f172a" fillOpacity=".10"/>
+              <circle r={R+1.5} cy="3" fill="var(--ink)" fillOpacity=".12"/>
               <circle r={R} className="body"/>
               <text x="0" y="5" textAnchor="middle" className="lbl">{label}</text>
               <g transform={`translate(${(bestPos.x-p.x).toFixed(1)} ${(bestPos.y-p.y).toFixed(1)})`}>

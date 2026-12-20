@@ -114,7 +114,7 @@ export default function CalculusFunctionLab(controlled:{mission?:boolean;onMissi
     <div className="lab-panel">
       <div className="lab-stage-head">
         <div className="lab-stage-title">
-          <span className="demo-tag">حسابان · مشتق</span>
+          <span className="ep-pill">حسابان · مشتق</span>
           <h3>شیب مماس در نقطه</h3>
         </div>
         <div className="lab-stage-tools">

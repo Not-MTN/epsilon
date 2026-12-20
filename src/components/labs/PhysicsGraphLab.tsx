@@ -121,7 +121,7 @@ export default function PhysicsGraphLab(controlled:{mission?:boolean;onMission?:
     items.push({id:'gx' as Kind,label:'mg sin θ',tip:{x:compA.x-tHat.x*mgLen*sinT,y:compA.y-tHat.y*mgLen*sinT},dir:{x:-tHat.x,y:-tHat.y},anchor:compA});
     items.push({id:'gy' as Kind,label:'mg cos θ',tip:{x:compB.x-nHat.x*mgLen*cosT,y:compB.y-nHat.y*mgLen*cosT},dir:{x:-nHat.x,y:-nHat.y},anchor:compB});
   }
-  const colors:Record<string,string>={N:'#10B981',fk:'#F43F5E',mg:'#F59E0B',gx:'#3B66F5',gy:'#3B66F5'};
+  const colors:Record<string,string>={N:'var(--mint)',fk:'var(--rose)',mg:'var(--amber)',gx:'var(--blue)',gy:'var(--blue)'};
   const blockPoly=[[-bw/2,-bh/2],[bw/2,-bh/2],[bw/2,bh/2],[-bw/2,bh/2]].map(([lx,ly])=>({
     x:bx+lx*tHat.x-ly*nHat.x, y:by+lx*tHat.y-ly*nHat.y,
   }));
@@ -185,7 +185,7 @@ export default function PhysicsGraphLab(controlled:{mission?:boolean;onMission?:
     <div className="lab-panel">
       <div className="lab-stage-head">
         <div className="lab-stage-title">
-          <span className="demo-tag">فیزیک · سینماتیک</span>
+          <span className="ep-pill">فیزیک · سینماتیک</span>
           <h3>حرکت روی سطح شیب‌دار</h3>
         </div>
         <div className="lab-stage-tools">
@@ -247,7 +247,7 @@ export default function PhysicsGraphLab(controlled:{mission?:boolean;onMission?:
 
               {/* force vectors */}
               {vecs.map(vv=>{
-                const col=colors[vv.id]??'#3B66F5';
+                const col=colors[vv.id]??'var(--blue)';
                 const ax=vv.anchor?.x??bx, ay=vv.anchor?.y??by;
                 const marker=`phyArrow-${vv.id}`;
                 return <g key={vv.id}>
@@ -260,7 +260,7 @@ export default function PhysicsGraphLab(controlled:{mission?:boolean;onMission?:
                 </g>;
               })}
               {vecs.map(vv=>{
-                const col=colors[vv.id]??'#3B66F5';
+                const col=colors[vv.id]??'var(--blue)';
                 return <g key={`${vv.id}-lbl`} transform={`translate(${vv.pillX.toFixed(1)} ${vv.pillY.toFixed(1)})`}>
                   <rect x={-vv.pillW/2} y={-vv.pillH/2} width={vv.pillW} height={vv.pillH} rx="10.5" fill="var(--surface)" fillOpacity=".94" stroke={col} strokeOpacity=".5" strokeWidth="1"/>
                   <text x="0" y="3.7" textAnchor="middle" direction="ltr" className="sm-pill-tx" style={{fill:col}}>{vv.label}</text>
@@ -270,10 +270,10 @@ export default function PhysicsGraphLab(controlled:{mission?:boolean;onMission?:
           </div>
 
           <div className="phy-legend" aria-hidden="true">
-            <span><i style={{background:'#10B981'}}/>نیروی عمودی N</span>
-            <span><i style={{background:'#F43F5E'}}/>اصطکاک fₖ</span>
-            <span><i style={{background:'#F59E0B'}}/>وزن mg</span>
-            <span><i className="dash" style={{borderColor:'#3B66F5'}}/>تجزیهٔ mg</span>
+            <span><i style={{background:'var(--mint)'}}/>نیروی عمودی N</span>
+            <span><i style={{background:'var(--rose)'}}/>اصطکاک fₖ</span>
+            <span><i style={{background:'var(--amber)'}}/>وزن mg</span>
+            <span><i className="dash" style={{borderColor:'var(--blue)'}}/>تجزیهٔ mg</span>
           </div>
         </div>
 
