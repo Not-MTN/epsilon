@@ -1,1 +1,2 @@
-import {MapPage} from '@/components/Engines';export default function Page(){return <MapPage/>}
+import StudentHome from '@/components/StudentHome';
+export default function Page() { return <StudentHome />; }

@@ -15,7 +15,6 @@ const TABS:[LabKey,string,typeof Atom][]=[
   ['graph','گسسته • کارگاه گراف',Network],
   ['calculus','حسابان • مشتق',ChartSpline],
 ];
-const subjectOf=(k:LabKey)=>k==='physics'?'فیزیک':k==='calculus'?'ریاضی':'گسسته';
 
 /** Compact /lab header: title + inline segmented 3-lab switcher + subject badge, then the lab itself. */
 export default function LabSuite({embedded=false,initial='physics'}:{embedded?:boolean;initial?:LabKey}){
@@ -27,7 +26,6 @@ export default function LabSuite({embedded=false,initial='physics'}:{embedded?:b
     {!embedded&&<div className="lab-head">
       <div className="lab-head-title">
         <h1>آزمایشگاه مجازی</h1>
-        <span className="chapter-pill" title={`موضوع فعال: ${subjectOf(active)}`}><i /><span>موضوع فعال · {subjectOf(active)}</span></span>
       </div>
       <div className="lab-head-actions">
         <div className="lab-tabs" role="tablist" aria-label="آزمایشگاه‌ها">
