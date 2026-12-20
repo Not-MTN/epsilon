@@ -208,10 +208,10 @@ export function TextbookPage() {
       <article className="card tb-main">
         <div className="tb-head">
           <div>
-            <span className="demo-tag">{item.tag}</span>
+
             <h2>{item.title}</h2>
           </div>
-          <select aria-label="انتخاب فصل نمونه" value={sel} onChange={e => { S(Number(e.target.value)); I(null); }}>
+          <select aria-label="انتخاب فصل" value={sel} onChange={e => { S(Number(e.target.value)); I(null); }}>
             {textbookDemos.map((t, i) => <option key={t.id} value={i}>{t.title}</option>)}
           </select>
         </div>
@@ -369,7 +369,7 @@ export function SolverPage() {
 
     <article className="card solver-card">
       <div className="engine-card-top">
-        <div className="demo-tag">{q.tag} · دشواری متوسط</div>
+        <div className="demo-tag">تست کنکوری · دشواری متوسط</div>
         <div className="mode-switch" role="tablist" aria-label="روش حل">
           <button type="button" role="tab" aria-selected={!rapid} className={!rapid ? 'selected' : ''} onClick={() => R(false)}>روش تشریحی نهایی</button>
           <button type="button" role="tab" aria-selected={rapid} className={rapid ? 'selected' : ''} onClick={() => R(true)}>میانبر کنکوری</button>
@@ -492,7 +492,7 @@ export function NahaeiPage() {
     <div className="exam-grid">
       <article className="card exam-card">
         <div className="engine-card-top">
-          <div className="demo-tag">{q.tag} · پایه دوازدهم</div>
+          <div className="demo-tag">پاسخ تشریحی · پایه دوازدهم</div>
           <span className="exam-score-badge">۱٫۵ نمره</span>
         </div>
         <h2>{q.title}</h2>
@@ -573,7 +573,11 @@ function RingTimer({progress, children, label}: {progress: number; children: Rea
 }
 
 export function SpeedPage() {
-  const [tab, T] = useState(0);
+  const sp = useSearchParams();
+  const urlTab = sp.get('tab');
+  const initialTab = urlTab === 'vault' ? 3 : urlTab === 'triage' ? 1 : urlTab === 'telemetry' ? 2 : 0;
+  const [tab, T] = useState(initialTab);
+  useEffect(() => { T(initialTab); }, [initialTab]);
   const [num, N] = useState(0);
   const [choice, C] = useState<number | null>(null);
   const [left, L] = useState(60);
@@ -878,7 +882,7 @@ function Review({category, setCategory, rating, setRating}: {category: string; s
           </div>
         : <>
             <div className="engine-card-top">
-              <div className="demo-tag">نمونهٔ آزمایشی · کارت {toPersianDigits(cardIndex + 1)} از ۳</div>
+              <div className="demo-tag">کارت {toPersianDigits(cardIndex + 1)} از ۳</div>
               <span className="due-chip">سررسید امروز {toPersianDigits(due)} کارت</span>
             </div>
             <div className="recall-card">

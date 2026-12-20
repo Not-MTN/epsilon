@@ -1,12 +1,11 @@
 'use client';
-import {useEffect, useRef, useState} from 'react';
+import {useEffect, useRef, useState, type CSSProperties} from 'react';
 import Link from 'next/link';
 import {usePathname, useRouter, useSearchParams} from 'next/navigation';
-import Dexie, {type Table} from 'dexie';
 import {
   BookOpen, Compass, FlaskConical, Activity, GraduationCap, RotateCcw,
   Search, NotebookPen, Focus, ChevronLeft, Check, Menu, X,
-  PanelRightClose, PanelRightOpen,
+  PanelRightClose, PanelRightOpen, Palette, Sun, Moon, Flame,
 } from 'lucide-react';
 import BrandLogo from './BrandLogo';
 import {tracks, chapters, type Track} from '@/data/curriculum-graph';
@@ -14,47 +13,23 @@ import AuthModal from './AuthModal';
 import LocalBackupControls from './LocalBackupControls';
 import ToastHost, {notify} from './ToastHost';
 import {getCurrentAuthUser, type AuthUser, auth} from '@/lib/auth';
+import {db, saveProfileRecord} from '@/lib/db';
 import {publishSync, subscribeSync} from '@/lib/crossTab';
+import {applySkin, isSkin, nextSkin, skinLabel, SKIN_KEY, SKINS, type Skin} from '@/lib/skin';
+import type {ProfileRow} from '@/lib/db';
+import {toPersianDigits} from '@/lib/persian';
+import {mergeProgress} from '@/lib/progress';
 
-export type ProfileRow = {
-  id?: number; name: string; track: Track; grade: 10 | 11 | 12; night: boolean; links: boolean;
-  active: string; lastVisitedChapterId?: string; lastVisitedRoute?: string;
-};
-
-class DB extends Dexie {
-  profiles!: Table<ProfileRow, number>;
-  constructor() {
-    super('epsilon-local');
-    this.version(2).stores({profiles: '++id', telemetry: '++id,chapter,subject,created', reviews: '++id,cardId,due'});
-    this.version(3).stores({
-      profiles: '++id', telemetry: '++id,chapter,subject,created', reviews: '++id,cardId,due',
-      telemetrySessions: '++id,chapterId,subject,timestamp,outcome',
-    });
-  }
-}
-const db = new DB();
-export {db};
-
-export async function saveProfileRecord(patch: Partial<ProfileRow>) {
-  try {
-    await db.transaction('rw', db.profiles, async () => {
-      const current = await db.profiles.toCollection().first();
-      if (current?.id) await db.profiles.update(current.id, patch);
-      else await db.profiles.add({name: 'دانش‌آموز', track: 'math', grade: 10, night: false, links: true, active: '', ...patch});
-    });
-  } catch {
-    notify('ذخیره‌سازی محلی در دسترس نیست؛ داده‌ها را پشتیبان‌گیری کنید.');
-  }
-}
+export {db, saveProfileRecord, type ProfileRow} from '@/lib/db';
 
 const routes = [
-  ['/', 'نقشه دانش', Compass],
-  ['/lesson', 'درسنامه پویا', BookOpen],
-  ['/lab', 'آزمایشگاه مجازی', FlaskConical],
-  ['/textbook', 'کتاب درسی', BookOpen],
-  ['/solver', 'تست و حل متحرک', Activity],
-  ['/nahaei', 'امتحان نهایی (۶۰٪)', GraduationCap],
-  ['/speed', 'سرعت و مرور', RotateCcw],
+  ['/', 'پیشخوان و نقشه دانش', Compass, '#3B66F5'],
+  ['/lesson', 'درسنامه پویا', BookOpen, '#F59E0B'],
+  ['/lab', 'آزمایشگاه مجازی', FlaskConical, '#10B981'],
+  ['/textbook', 'کتاب درسی', BookOpen, '#8B5CF6'],
+  ['/solver', 'تست و حل متحرک', Activity, '#F43F5E'],
+  ['/nahaei', 'امتحان نهایی (۶۰٪)', GraduationCap, '#F97316'],
+  ['/speed', 'سرعت و مرور', RotateCcw, '#0D9488'],
 ] as const;
 
 const gradeName = (g: number) => ['', 'دهم', 'یازدهم', 'دوازدهم'][g] || '';
@@ -81,6 +56,8 @@ export default function AppShell({children}: {children: React.ReactNode}) {
   const [authOpen, AUTH] = useState(false);
   const [authUser, AUTHUSER] = useState<AuthUser | null>(null);
   const [online, ONLINE] = useState(true);
+  const [skin, SKIN] = useState<Skin>('hybrid');
+  const [streak, STREAK] = useState(0);
 
   const paletteRefs = useRef<(HTMLElement | null)[]>([]);
   const profileRef = useRef<HTMLDivElement>(null);
@@ -102,14 +79,25 @@ export default function AppShell({children}: {children: React.ReactNode}) {
     db.profiles.toCollection().first().then(v => {
       if (v) {
         setP(v); T(v.track); G(v.grade); D(v.night); L(v.links);
+        const savedSkin = v.skin ?? localStorage.getItem(SKIN_KEY);
+        if (isSkin(savedSkin)) SKIN(savedSkin);
+      } else {
+        const savedSkin = localStorage.getItem(SKIN_KEY);
+        if (isSkin(savedSkin)) SKIN(savedSkin);
       }
       const savedTheme = localStorage.getItem('epsilon-theme');
       if (savedTheme) D(savedTheme === 'dark');
       R(true);
     }).catch(() => {
       notify('پایگاه دادهٔ محلی در دسترس نیست؛ مرورگر را بررسی کنید.');
+      const savedSkin = typeof localStorage !== 'undefined' ? localStorage.getItem(SKIN_KEY) : null;
+      if (isSkin(savedSkin)) SKIN(savedSkin);
       R(true);
     });
+    Promise.all([
+      db.table('telemetrySessions').toArray().catch(() => [] as any[]),
+      db.table('reviews').toArray().catch(() => [] as any[]),
+    ]).then(([sessions, reviews]) => STREAK(mergeProgress({sessions, reviews}).streak)).catch(() => {});
     AUTHUSER(getCurrentAuthUser());
     ONLINE(navigator.onLine);
     const onlineHandler = () => ONLINE(true);
@@ -135,6 +123,11 @@ export default function AppShell({children}: {children: React.ReactNode}) {
       if (typeof v?.links === 'boolean') L(v.links);
     }
     if (message.type === 'theme') D(message.payload === 'dark');
+    if (message.type === 'skin' && isSkin(message.payload)) SKIN(message.payload);
+    if (message.type === 'profile') {
+      const v = message.payload as Partial<ProfileRow> | undefined;
+      if (isSkin(v?.skin)) SKIN(v.skin);
+    }
   }), []);
 
   /* ---- theme + persist ---- */
@@ -145,13 +138,30 @@ export default function AppShell({children}: {children: React.ReactNode}) {
     publishSync('theme', night ? 'dark' : 'light');
   }, [night, ready]);
 
+  /* ---- skin + persist (Dexie profile + localStorage + cross-tab) ---- */
+  useEffect(() => {
+    if (!ready) return;
+    applySkin(skin);
+    localStorage.setItem(SKIN_KEY, skin);
+    publishSync('skin', skin);
+  }, [skin, ready]);
+
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === SKIN_KEY && isSkin(e.newValue)) SKIN(e.newValue);
+      if (e.key === 'epsilon-theme' && e.newValue) D(e.newValue === 'dark');
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
+
   useEffect(() => {
     if (!ready || !p) return;
-    const v = {...p, track, grade, night, links, active: params.get('chapter') || p.active};
+    const v = {...p, track, grade, night, links, skin, active: params.get('chapter') || p.active};
     setP(v);
     saveProfileRecord(v);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [track, grade, night, links, ready]);
+  }, [track, grade, night, links, skin, ready]);
 
   useEffect(() => {
     if (!ready) return;
@@ -285,10 +295,11 @@ export default function AppShell({children}: {children: React.ReactNode}) {
 
   const chapter = params.get('chapter') || p.active;
   const isMap = path === '/';
-  const routeTitle = routes.find(r => r[0] === path)?.[1] || 'نقشه دانش';
+  const routeTitle = routes.find(r => r[0] === path)?.[1] || 'پیشخوان و نقشه دانش';
   const chapterTitle = chapters.find(c => c.id === chapter)?.title;
+  const cycleSkin = () => { const next = nextSkin(skin); SKIN(next); notify(`پوسته «${skinLabel(next)}» فعال شد.`); };
 
-  const navLink = ([url, label, Icon]: typeof routes[number]) => {
+  const navLink = ([url, label, Icon, tint]: typeof routes[number]) => {
     const href = `${url}${chapter && url !== '/' ? `?chapter=${encodeURIComponent(chapter)}` : ''}`;
     return (
       <Link
@@ -299,10 +310,16 @@ export default function AppShell({children}: {children: React.ReactNode}) {
         aria-current={path === url ? 'page' : undefined}
         className={`nav-item ${path === url ? 'active' : ''}`}
       >
-        <Icon size={18} /><span>{label}</span>
+        <span className="nav-ic" style={{'--tint': tint} as CSSProperties}><Icon size={17} /></span><span className="nav-label">{label}</span>
       </Link>
     );
   };
+
+  const skinSwatch = (key: Skin) => (
+    <span className={`skin-swatch sw-${key}`} aria-hidden="true">
+      <i className="sw-bar" /><i className="sw-card" /><i className="sw-dot" />
+    </span>
+  );
 
   return (
     <main className={`app ${night ? 'dark' : ''} ${focus ? 'is-focus' : ''}`}>
@@ -313,6 +330,7 @@ export default function AppShell({children}: {children: React.ReactNode}) {
           <aside className={`rail ${collapsed ? 'slim' : ''} ${drawer ? 'drawer-open' : ''}`} aria-label="ناوبری اصلی">
             <div className="rail-brand">
               <BrandLogo small />
+              <span className="rail-tagline">فهم عمیق، تسلط واقعی</span>
               <button
                 type="button"
                 className="rail-collapse"
@@ -327,16 +345,51 @@ export default function AppShell({children}: {children: React.ReactNode}) {
                 <X size={17} />
               </button>
             </div>
-            <div className="nav-group">
-              <div className="group-title">آموزش</div>
-              {routes.slice(0, 4).map(navLink)}
-            </div>
-            <div className="nav-group">
-              <div className="group-title">تسلط و آزمون</div>
-              {routes.slice(4).map(navLink)}
-            </div>
-            <div className={`offline ${online ? 'online' : ''}`}>
-              <i /><span>{online ? 'آنلاین • آماده آفلاین' : 'حالت آفلاین فعال'}</span>
+
+            <nav className="rail-nav" aria-label="بخش‌های اپلیکیشن">
+              <div className="nav-group">
+                <div className="group-title">آموزش</div>
+                {routes.slice(0, 4).map(navLink)}
+              </div>
+              <div className="nav-group">
+                <div className="group-title">تسلط و آزمون</div>
+                {routes.slice(4).map(navLink)}
+              </div>
+            </nav>
+
+            <div className="rail-foot">
+              <div className="rail-quick">
+                <button
+                  type="button"
+                  className="rail-quick-btn"
+                  onClick={() => D(!night)}
+                  title={night ? 'روشن کردن حالت روز' : 'روشن کردن حالت مطالعه شب'}
+                  aria-label={night ? 'حالت روز' : 'حالت مطالعه شب'}
+                >
+                  {night ? <Sun size={16} /> : <Moon size={16} />}
+                  <span>{night ? 'حالت روز' : 'حالت شب'}</span>
+                </button>
+                <button
+                  type="button"
+                  className="rail-quick-btn"
+                  onClick={cycleSkin}
+                  title={`پوسته ظاهری: ${skinLabel(skin)} — برای تغییر کلیک کنید`}
+                  aria-label="تغییر پوسته ظاهری"
+                >
+                  <Palette size={16} />
+                  <span>{skinLabel(skin)}</span>
+                </button>
+              </div>
+              <button type="button" className="rail-account" onClick={() => PP(!profilePop)} aria-expanded={profilePop} aria-haspopup="true" title="پروفایل و تنظیمات حساب">
+                <span className="avatar">{p.name.trim()[0] || 'E'}</span>
+                <span className="rail-account-text">
+                  <strong>{p.name}</strong>
+                  <small>{gradeName(grade)} · {tracks[track]}</small>
+                </span>
+              </button>
+              <div className={`offline ${online ? 'online' : ''}`}>
+                <i /><span>{online ? 'آنلاین • آماده آفلاین' : 'حالت آفلاین فعال'}</span>
+              </div>
             </div>
           </aside>
         </>
@@ -348,34 +401,61 @@ export default function AppShell({children}: {children: React.ReactNode}) {
             <button type="button" className="mobile-menu" onClick={() => DRAW(true)} aria-label="باز کردن فهرست">
               <Menu size={18} />
             </button>
-            <button type="button" className="breadcrumb" onClick={() => router.push('/')} title="بازگشت به نقشه دانش">
-              <span>نقشه دانش</span>
+            <button type="button" className="breadcrumb" onClick={() => router.push('/')} title="بازگشت به پیشخوان">
+              <span>اپسیلون</span>
               <ChevronLeft size={15} />
               {isMap
-                ? <span>مسیر {tracks[track]}</span>
+                ? <span>پیشخوان و نقشه دانش</span>
                 : <>
                     <span>{routeTitle}</span>
                     {chapterTitle && <><ChevronLeft size={14} /><span>{chapterTitle}</span></>}
                   </>}
             </button>
+
+            <button type="button" className="topbar-search" onClick={() => Q(true)} title="جستجو (⌘ K)" aria-label="جستجو در مفاهیم، درس‌ها و تله‌ها">
+              <Search size={16} />
+              <span>جستجو در مفاهیم، درس‌ها و تله‌ها…</span>
+              <kbd>⌘K</kbd>
+            </button>
+
             <div className="toolbar">
-              <button type="button" onClick={() => F(true)} title="حالت تمرکز (F)" aria-label="حالت تمرکز">
+              <button type="button" className="tb-pill" onClick={() => F(true)} title="حالت تمرکز (F)" aria-label="حالت تمرکز">
                 <Focus size={16} /><span>حالت تمرکز</span>
               </button>
-              <button type="button" onClick={() => S(true)} title="چرک‌نویس (D)" aria-label="چرک‌نویس">
+              <button type="button" className="tb-pill" onClick={() => S(true)} title="چرک‌نویس (D)" aria-label="چرک‌نویس">
                 <NotebookPen size={16} /><span>چرک‌نویس</span>
               </button>
-              <button type="button" className="search-trigger" onClick={() => Q(true)} title="جستجو (⌘K)" aria-label="جستجو">
-                <Search size={16} /><span>جستجو</span><kbd>⌘ K</kbd>
+              <button type="button" className="tb-pill streak-pill" title="روزهای پیوسته مطالعه" aria-label={`${streak} روز پیاپی مطالعه`}>
+                <Flame size={16} /><b>{toPersianDigits(streak)}</b><span>روز پیاپی</span>
               </button>
               <div className="profile-wrap" ref={profileRef}>
-                <button type="button" className="profile-pill" onClick={() => PP(!profilePop)} aria-expanded={profilePop} aria-haspopup="true">
+                <button type="button" className="profile-pill" onClick={() => PP(!profilePop)} aria-expanded={profilePop} aria-haspopup="true" aria-label="پروفایل و تنظیمات">
                   <span className="avatar">{p.name.trim()[0] || 'E'}</span>
-                  <span>{p.name} • {gradeName(grade)}، {tracks[track]}</span>
+                  <span className="profile-name">{p.name}</span>
                 </button>
                 {profilePop && (
                   <div className="profile-pop" role="dialog" aria-label="تنظیمات پروفایل">
                     <div className="pop-title">تنظیمات پروفایل</div>
+
+                    <label className="setting-label">پوسته ظاهری</label>
+                    <div className="skin-picker" role="radiogroup" aria-label="پوسته ظاهری">
+                      {SKINS.map(opt => (
+                        <button
+                          type="button"
+                          key={opt.key}
+                          role="radio"
+                          aria-checked={skin === opt.key}
+                          className={`skin-option${skin === opt.key ? ' selected' : ''}`}
+                          onClick={() => SKIN(opt.key)}
+                          title={opt.hint}
+                        >
+                          {skinSwatch(opt.key)}
+                          <span>{opt.label}</span>
+                          {skin === opt.key && <i className="skin-check"><Check size={11} /></i>}
+                        </button>
+                      ))}
+                    </div>
+
                     <label className="setting-label">تغییر رشته تحصیلی</label>
                     <div className="segmented">
                       {(['math', 'bio'] as Track[]).map(t => (
@@ -417,7 +497,7 @@ export default function AppShell({children}: {children: React.ReactNode}) {
           </header>
         )}
 
-        <div className={`content ${isMap ? 'is-map' : ''}`}>{children}</div>
+        <div className="content">{children}</div>
       </section>
 
       {focus && (
