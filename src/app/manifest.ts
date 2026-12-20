@@ -1,0 +1,1 @@
+import type {MetadataRoute} from 'next';export default function manifest():MetadataRoute.Manifest{return{name:'اپسیلون',short_name:'اپسیلون',description:'فهم عمیق، تسلط واقعی',lang:'fa',dir:'rtl',start_url:'/',display:'standalone',background_color:'#FAF9F6',theme_color:'#FAF9F6'}}

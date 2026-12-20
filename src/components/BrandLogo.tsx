@@ -1,0 +1,2 @@
+import { brand } from '@/config/brand';
+export default function BrandLogo({small=false}:{small?:boolean}) { return <div className="brand" aria-label={brand.nameFa}><svg width={small?35:48} height={small?35:48} viewBox="0 0 48 48" fill="none" aria-hidden="true"><path d="M34 9C17 5 10 13 16 20c2 2 7 3 15 3M15 24c-6 7 2 17 16 14 3-.7 5-2 7-4" stroke="#3B66F5" strokeWidth="7" strokeLinecap="round"/><path d="M14 24h19" stroke="#2544B8" strokeWidth="5" strokeLinecap="round"/></svg><span>{brand.nameFa}</span></div> }
