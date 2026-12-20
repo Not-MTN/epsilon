@@ -6,6 +6,7 @@ import Dexie, {type Table} from 'dexie';
 import {
   BookOpen, Compass, FlaskConical, Activity, GraduationCap, RotateCcw,
   Search, NotebookPen, Focus, ChevronLeft, Check, Menu, X,
+  PanelRightClose, PanelRightOpen,
 } from 'lucide-react';
 import BrandLogo from './BrandLogo';
 import {tracks, chapters, type Track} from '@/data/curriculum-graph';
@@ -314,13 +315,13 @@ export default function AppShell({children}: {children: React.ReactNode}) {
               <BrandLogo small />
               <button
                 type="button"
-                className="collapse"
+                className="rail-collapse"
                 onClick={() => COL(c => !c)}
                 title={collapsed ? 'گسترش نوار کناری' : 'جمع کردن نوار کناری'}
                 aria-label={collapsed ? 'گسترش نوار کناری' : 'جمع کردن نوار کناری'}
                 aria-pressed={collapsed}
               >
-                <ChevronLeft size={17} />
+                {collapsed ? <PanelRightOpen size={17} /> : <PanelRightClose size={17} />}
               </button>
               <button type="button" className="drawer-close" onClick={() => DRAW(false)} aria-label="بستن فهرست">
                 <X size={17} />
