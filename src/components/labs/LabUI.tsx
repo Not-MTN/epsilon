@@ -1,5 +1,7 @@
 'use client';
+import {createContext,useContext,useEffect} from 'react';
 import type {CSSProperties,ReactNode} from 'react';
+import {recordLabCompletion} from '@/lib/progress';
 import {Target,CircleCheck} from 'lucide-react';
 import {toPersianDigits} from '@/lib/persian';
 
@@ -35,10 +37,10 @@ export const ltr=(value:number|string,digits=0):string=>{
 /** Persian-digit math text with a leading LRM, for `<text direction="ltr">` in SVG. */
 export const svgMath=(text:string):string=>`\u200E${text}`;
 
-export function LabModeToggle({mission,onChange,compact=false}:{mission:boolean;onChange:(mission:boolean)=>void;compact?:boolean}){
+export function LabModeToggle({mission,onChange,compact=false,labels=['ماموریت آموزشی','آزمایش آزاد']}:{mission:boolean;onChange:(mission:boolean)=>void;compact?:boolean;labels?:[string,string]}){
   return <div className={`seg-toggle${compact?' compact':''}`} role="tablist" aria-label="حالت آزمایشگاه">
-    <button role="tab" aria-selected={mission} className={mission?'active':''} onClick={()=>onChange(true)}>ماموریت آموزشی</button>
-    <button role="tab" aria-selected={!mission} className={!mission?'active':''} onClick={()=>onChange(false)}>آزمایش آزاد</button>
+    <button role="tab" aria-selected={mission} className={mission?'active':''} onClick={()=>onChange(true)}>{labels[0]}</button>
+    <button role="tab" aria-selected={!mission} className={!mission?'active':''} onClick={()=>onChange(false)}>{labels[1]}</button>
   </div>;
 }
 
@@ -47,7 +49,14 @@ export function LabMission({mission,title='ماموریت',children}:{mission:bo
   return <p className="lab-mission"><Target size={14}/><span><b>{title}:</b>{children}</span></p>;
 }
 
+/** Lab workspace provides the experiment id so completions are stored per experiment. */
+export const LabExpContext = createContext<string | null>(null);
+
 export function MissionDone({show,title,children}:{show:boolean;title:string;children:ReactNode}){
+  const expId = useContext(LabExpContext);
+  useEffect(() => {
+    if (show && expId) void recordLabCompletion(expId);
+  }, [show, expId]);
   if(!show)return null;
   return <div className="mission-done" role="status" aria-live="polite"><CircleCheck size={17}/><div><strong>{title}</strong>{children}</div></div>;
 }

@@ -1,1 +1,9 @@
-import {LabPage} from '@/components/Engines';export default function Page(){return <LabPage/>}
+import LabExplorer from '@/components/labs/LabExplorer';
+
+export default function Page() {
+  return (
+    <div className="ws lab-page">
+      <LabExplorer />
+    </div>
+  );
+}

@@ -1,43 +1,11 @@
 'use client';
-import dynamic from 'next/dynamic';
-import {useState} from 'react';
-import {Atom,Network,ChartSpline} from 'lucide-react';
-import {LabModeToggle} from './LabUI';
+import type {LabKey} from '@/data/labCatalog';
+import {LAB_COMPONENTS, labProps} from './LabRegistry';
 
-const loading=(topic:string)=><div className="lab-panel" style={{textAlign:'center',padding:'42px 18px',color:'var(--muted)',fontSize:12}}>در حال آماده‌سازی آزمایشگاه {topic}…</div>;
-const Physics=dynamic(()=>import('./PhysicsGraphLab'),{ssr:false,loading:()=>loading('فیزیک')});
-const Graph=dynamic(()=>import('./GraphTheoryLab'),{ssr:false,loading:()=>loading('گراف')});
-const Calculus=dynamic(()=>import('./CalculusFunctionLab'),{ssr:false,loading:()=>loading('حسابان')});
-
-export type LabKey='physics'|'graph'|'calculus';
-const TABS:[LabKey,string,typeof Atom][]=[
-  ['physics','فیزیک • سینماتیک',Atom],
-  ['graph','گسسته • کارگاه گراف',Network],
-  ['calculus','حسابان • مشتق',ChartSpline],
-];
-
-/** Compact /lab header: title + inline segmented 3-lab switcher + subject badge, then the lab itself. */
-export default function LabSuite({embedded=false,initial='physics'}:{embedded?:boolean;initial?:LabKey}){
-  const [tab,T]=useState<LabKey>(initial);
-  const [mission,M]=useState(true);
-  const active=embedded?initial:tab;
-  const modeProps=embedded?{}:{mission,onMission:M};
-  return <div className={embedded?'lab-embedded':''}>
-    {!embedded&&<div className="lab-head">
-      <div className="lab-head-title">
-        <h1>آزمایشگاه مجازی</h1>
-      </div>
-      <div className="lab-head-actions">
-        <div className="lab-tabs" role="tablist" aria-label="آزمایشگاه‌ها">
-          {TABS.map(([key,title,Icon])=>
-            <button key={key} type="button" role="tab" aria-selected={tab===key} className={`lab-tab${tab===key?' active':''}`} onClick={()=>T(key)}>
-              <span className="tab-ic"><Icon size={14}/></span>
-              <span>{title}</span>
-            </button>)}
-        </div>
-        <LabModeToggle compact mission={mission} onChange={v=>{M(v);}}/>
-      </div>
-    </div>}
-    {active==='physics'?<Physics {...modeProps}/>:active==='graph'?<Graph {...modeProps}/>:<Calculus {...modeProps}/>}
+/** Lesson embed: renders one catalog workspace inline (used from step 2 of a lesson onward). */
+export default function LabSuite({lab = 'incline'}: {lab?: LabKey}) {
+  const Lab = LAB_COMPONENTS[lab];
+  return <div className="lab-embedded">
+    <Lab {...labProps(lab)} />
   </div>;
 }

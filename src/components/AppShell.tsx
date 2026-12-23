@@ -1,5 +1,5 @@
 'use client';
-import {useEffect, useRef, useState, type CSSProperties} from 'react';
+import {useEffect, useRef, useState, useSyncExternalStore, type CSSProperties} from 'react';
 import Link from 'next/link';
 import {usePathname, useRouter, useSearchParams} from 'next/navigation';
 import {
@@ -13,6 +13,11 @@ import AuthModal from './AuthModal';
 import LocalBackupControls from './LocalBackupControls';
 import ToastHost, {notify} from './ToastHost';
 import {getCurrentAuthUser, type AuthUser, auth} from '@/lib/auth';
+import {LABELS as SYNC_LABELS, getSyncStore, subscribeSync as subscribeCloudSync, type SyncState} from '@/lib/syncEngine';
+
+function syncLabel(store: {state: SyncState}): string {
+  return SYNC_LABELS[store.state];
+}
 import {db, saveProfileRecord} from '@/lib/db';
 import {publishSync, subscribeSync} from '@/lib/crossTab';
 import {applySkin, isSkin, nextSkin, skinLabel, SKIN_KEY, SKINS, type Skin} from '@/lib/skin';
@@ -32,7 +37,7 @@ const routes = [
   ['/speed', 'سرعت و مرور', RotateCcw, '#0D9488'],
 ] as const;
 
-const gradeName = (g: number) => ['', 'دهم', 'یازدهم', 'دوازدهم'][g] || '';
+const gradeName = (g: number) => ({10: 'دهم', 11: 'یازدهم', 12: 'دوازدهم'} as Record<number, string>)[g] || '';
 
 export default function AppShell({children}: {children: React.ReactNode}) {
   const path = usePathname() || '/';
@@ -55,6 +60,7 @@ export default function AppShell({children}: {children: React.ReactNode}) {
   const [activeIndex, AI] = useState(0);
   const [authOpen, AUTH] = useState(false);
   const [authUser, AUTHUSER] = useState<AuthUser | null>(null);
+  const syncStore = useSyncExternalStore(subscribeCloudSync, getSyncStore, getSyncStore);
   const [online, ONLINE] = useState(true);
   const [skin, SKIN] = useState<Skin>('hybrid');
   const [streak, STREAK] = useState(0);
@@ -316,7 +322,8 @@ export default function AppShell({children}: {children: React.ReactNode}) {
   };
 
   const skinSwatch = (key: Skin) => (
-    <span className={`skin-swatch sw-${key}`} aria-hidden="true">
+    <span className={`skin-swatch sw-${key}`} aria-hidden="true" data-sw={key}>
+      {key === 'editorial' && <i className="sw-rule" />}
       <i className="sw-bar" /><i className="sw-card" /><i className="sw-dot" />
     </span>
   );
@@ -387,8 +394,8 @@ export default function AppShell({children}: {children: React.ReactNode}) {
                   <small>{gradeName(grade)} · {tracks[track]}</small>
                 </span>
               </button>
-              <div className={`offline ${online ? 'online' : ''}`}>
-                <i /><span>{online ? 'آنلاین • آماده آفلاین' : 'حالت آفلاین فعال'}</span>
+              <div className={`offline sync-pill is-${syncStore.state} ${syncStore.state === 'synced' || syncStore.state === 'signed-in' ? 'online' : ''}`} role="status" aria-live="polite">
+                <i /><span>{!online && syncStore.state !== 'unconfigured' ? 'آفلاین • ذخیره در دستگاه' : syncLabel(syncStore)}</span>
               </div>
             </div>
           </aside>
@@ -587,7 +594,7 @@ function Scratch({onClose}: {onClose: () => void}) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const drawing = useRef(false);
   const ctxRef = useRef<CanvasRenderingContext2D | null>(null);
-  const colorRef = useRef('#3B66F5');
+  const colorRef = useRef('#2554EB');
   const W = 740, H = 440;
 
   useEffect(() => {
@@ -602,7 +609,7 @@ function Scratch({onClose}: {onClose: () => void}) {
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     ctx.lineWidth = 3;
-    ctx.strokeStyle = '#3B66F5';
+    ctx.strokeStyle = colorRef.current;
     ctxRef.current = ctx;
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
     window.addEventListener('keydown', onKey);
@@ -647,7 +654,7 @@ function Scratch({onClose}: {onClose: () => void}) {
         <div className="scratch-controls">
           <button type="button" onClick={clear}>پاک کردن همه</button>
           <label>رنگ قلم
-            <input type="color" defaultValue="#3B66F5" onChange={e => { colorRef.current = e.target.value; }} />
+            <input type="color" defaultValue="#2554EB" onChange={e => { colorRef.current = e.target.value; }} />
           </label>
           <span style={{marginInlineStart: 'auto', fontSize: 10}}>با ماوس یا انگشت بنویسید · <kbd>Esc</kbd> بستن</span>
         </div>

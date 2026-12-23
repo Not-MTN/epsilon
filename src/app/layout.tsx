@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import { Suspense } from 'react';
 import '@fontsource-variable/vazirmatn';
+import AppRuntime from '@/components/AppRuntime';
 import 'katex/dist/katex.min.css';
 import './globals.css';
 import AppShell from '@/components/AppShell';
@@ -35,6 +36,7 @@ export default function RootLayout({children}: {children: React.ReactNode}) {
         <Suspense fallback={<div className="loading" />}>
           <AppShell>{children}</AppShell>
         </Suspense>
+        <AppRuntime />
       </body>
     </html>
   );
