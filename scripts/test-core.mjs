@@ -211,3 +211,90 @@ const rl = await loadTs('../src/lib/server/rateLimit.ts');
   assert.equal(syncM.parseSnapshot({reviews: [{cardId: 'no-id'}]}).reviews.length, 0, 'records without id dropped');
 }
 console.log('سرور: scrypt، نشست، OTP، ادغام همگام‌سازی — ok');
+// ── Sprint 2: /solver, /nahaei, /speed models ──
+const grader = await loadTs('../src/lib/examGrader.ts');
+const solverM = await loadTs('../src/lib/solverModel.ts');
+const speedM = await loadTs('../src/lib/speedModel.ts');
+const problemsM = await loadTs('../src/data/solverProblems.ts');
+{
+  const r1 = grader.RUBRICS.r1, r2 = grader.RUBRICS.r2;
+  const full = grader.gradeRubric(r1, grader.modelAnswers(r1));
+  close(full.earned, 1.5, 1e-9, 'نمونهٔ کامل: ۱٫۵ نمره');
+  close(full.scaled20, 20, 1e-9, 'نمونهٔ کامل: معادل ۲۰');
+  assert.equal(full.missed.length, 0, 'no deductions for the model answer');
+  const flawed = grader.gradeRubric(r1, grader.answerWithOneFlaw(r1));
+  close(flawed.earned, 1.25, 1e-9, 'یک نقص: −۰٫۲۵');
+  assert.equal(flawed.missed.length, 1);
+  assert.equal(flawed.missed[0].deduction, -0.25, 'deduction is −۰٫۲۵ for one missing keyword');
+  assert.match(flawed.missed[0].trap, /تغییر انرژی جنبشی/, 'trap explains the missed keyword');
+  const empty = grader.gradeRubric(r1, ['', '', '']);
+  assert.equal(empty.earned, 0, 'blank answers score zero');
+  assert.equal(empty.missed.length, 6, 'every criterion becomes a deduction');
+  const bio = grader.gradeRubric(r2, ['نور و انرژی شیمیایی', 'کلروفیل جذب می‌کند', 'نور لازم است']);
+  close(bio.earned, 1.5, 1e-9, 'Persian normalisation (ZWNJ + plain text) matches keywords');
+  const half = grader.gradeRubric(r2, ['', 'کلروفیل', '']);
+  close(half.earned, 0.25, 1e-9, 'one keyword scores one quarter mark');
+  assert.ok(grader.topTraps(empty, 3).length === 3, 'top traps limited to three');
+  assert.equal(grader.topTraps(full).length, 0, 'no traps when nothing is missed');
+}
+{
+  const k = {x0: 0, v0: 4, a: 2};
+  const at3 = solverM.kinematicsAt(k, 3);
+  close(at3.x, 21, 1e-9, 'x(3) = 21 m');
+  close(at3.v, 10, 1e-9, 'v(3) = 10 m/s');
+  close(solverM.displacementArea(k, 3), 21, 1e-6, 'area under v–t equals Δx');
+  close(solverM.displacementArea(k, 1.5), solverM.kinematicsAt(k, 1.5).dx, 1e-6, 'area matches Δx at any t');
+  const brake = {x0: 0, v0: 20, a: -4};
+  const stop = solverM.kinematicsAt(brake, 5);
+  close(stop.v, 0, 1e-9, 'stops at t = 5 s');
+  close(stop.dx, 50, 1e-9, 'braking distance 50 m');
+  close(solverM.displacementArea(brake, 5), 50, 1e-6, 'braking area equals distance');
+  assert.equal(solverM.stageToTime(0, 3), 0);
+  assert.equal(solverM.stageToTime(3, 3), 3, 'final stage is end of motion');
+  assert.equal(solverM.stageToTime(9, 3), 3, 'stage index clamped');
+  const ok = solverM.evaluateAttempt(1, 1, 30, 45);
+  assert.equal(ok.correct, true);
+  assert.equal(ok.withinTarget, true);
+  const late = solverM.evaluateAttempt(0, 1, 60, 45);
+  assert.equal(late.correct, false);
+  assert.equal(late.withinTarget, false, 'slower than the Konkur target');
+  const row = solverM.attemptSessionRow(late, 'k1', 'ch', 'فیزیک', 123);
+  assert.equal(row.outcome, 'نادرست');
+  assert.equal(row.source, 'solver');
+  assert.equal(row.timestamp, 123);
+  assert.equal(row.totalSec, 60, 'session totals reflect solve time');
+}
+{
+  const ps = problemsM.solverProblems;
+  assert.ok(ps.length >= 8, 'bank has at least eight problems');
+  assert.equal(new Set(ps.map(p => p.id)).size, ps.length, 'problem ids unique');
+  const subjects = new Set(ps.map(p => p.subject));
+  for (const s of ['فیزیک', 'ریاضی', 'گسسته', 'شیمی']) assert.ok(subjects.has(s), `subject ${s} present`);
+  for (const p of ps) {
+    assert.equal(p.options.length, 4, `${p.id}: four options`);
+    assert.ok(p.answer >= 0 && p.answer < 4, `${p.id}: valid answer index`);
+    assert.equal(p.traps.length, 4, `${p.id}: a trap explanation per option`);
+    assert.equal(p.stages.length, 4, `${p.id}: four scrubber stages`);
+    assert.ok(p.targetSec > 0);
+    assert.ok(['آسان', 'متوسط', 'دشوار'].includes(p.difficulty));
+  }
+  const kin = ps.find(p => p.visual.kind === 'kinematics');
+  assert.ok(kin && kin.visual.duration > 0, 'kinematics problem has a duration');
+  const graph = ps.find(p => p.visual.kind === 'graph' && p.visual.unknownIndex !== undefined);
+  assert.ok(graph, 'graph problem hides an unknown degree until calculation');
+}
+{
+  const fa = s => String(s);
+  assert.equal(speedM.formatFsrsInterval(10 * 1000, fa), 'کمتر از یک دقیقه');
+  assert.equal(speedM.formatFsrsInterval(10 * 60 * 1000, fa), '10 دقیقه');
+  assert.equal(speedM.formatFsrsInterval(3 * 3600 * 1000, fa), '3 ساعت');
+  assert.equal(speedM.formatFsrsInterval(2 * 86400 * 1000, fa), '2 روز');
+  assert.equal(speedM.formatFsrsInterval(14 * 86400 * 1000, fa), '2 هفته');
+  assert.equal(speedM.formatFsrsInterval(60 * 86400 * 1000, fa), '2 ماه');
+  assert.equal(speedM.ratingIndexForKey('1'), 0, 'key 1 → دوباره');
+  assert.equal(speedM.ratingIndexForKey('4'), 3, 'key 4 → عالی');
+  assert.equal(speedM.ratingIndexForKey(' '), null, 'space is not a rating');
+  assert.equal(speedM.ratingIndexForKey('5'), null);
+  assert.deepEqual([...speedM.RATING_LABELS], ['دوباره', 'سخت', 'خوب', 'عالی']);
+}
+console.log('حل مسئله، تصحیح امتحان نهایی و سرعت مرور — ok');

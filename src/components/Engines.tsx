@@ -11,6 +11,8 @@ import {createEmptyCard, fsrs, Rating, type Card} from 'ts-fsrs';
 import {renderSafeMath} from '@/lib/math';
 import {lessonDemos, textbookDemos, solverDemos, rubricDemos} from '@/data/demos';
 import {db, saveProfileRecord} from './AppShell';
+import {Formula, useActiveChapter} from './engineShared';
+import {RATING_LABELS, formatFsrsInterval as fmtInterval, ratingIndexForKey} from '@/lib/speedModel';
 import {useSplitTimer} from '@/hooks/useSplitTimer';
 import {chapters, type Track} from '@/data/curriculum-graph';
 import {toPersianDigits} from '@/lib/persian';
@@ -18,34 +20,6 @@ import {resolveChapter, normalizePersianText} from '@/lib/core';
 import {publishSync} from '@/lib/crossTab';
 
 const EmbeddedLab = dynamic(() => import('@/components/labs/LabSuite'), {ssr: false});
-
-function Formula({value}: {value: string}) {
-  return <span dir="ltr" className="math" dangerouslySetInnerHTML={{__html: renderSafeMath(value)}} />;
-}
-
-function useActiveChapter() {
-  const params = useSearchParams(), router = useRouter(), pathname = usePathname();
-  const [track, ST] = useState<Track>('math'), [profileActive, PA] = useState(''), [ready, READY] = useState(false);
-  useEffect(() => {
-    db.profiles.toCollection().first().then((p: any) => {
-      if (p?.track) ST(p.track);
-      if (p?.active) PA(p.active);
-      READY(true);
-    }).catch(() => READY(true));
-  }, []);
-  const requested = params.get('chapter') || profileActive;
-  const id = resolveChapter(requested, track, chapters);
-  useEffect(() => {
-    if (!ready) return;
-    if (requested !== id && id) {
-      const next = new URLSearchParams(params.toString());
-      next.set('chapter', id);
-      router.replace(`${pathname}?${next.toString()}`);
-    }
-  }, [ready, requested, id, router, pathname, params]);
-  const chapter = chapters.find(c => c.id === id);
-  return chapter ? {...chapter, chapterId: chapter.id} : undefined;
-}
 
 const GRADE_FA = ['', 'دهم', 'یازدهم', 'دوازدهم'];
 
@@ -306,322 +280,7 @@ const faTrim = (value: number, digits = 3) => {
 const faTime = (value: number, maxDigits = 3) =>
   faNum(Number(value.toFixed(maxDigits)), Math.min(maxDigits, (value.toFixed(maxDigits).split('.')[1] || '').length));
 
-/* ================================================================== */
-/*  /solver                                                            */
-/* ================================================================== */
-const SOLVER_STAGES = ['تحلیل صورت سؤال', 'انتخاب راهبرد', 'محاسبه و حل', 'بررسی نهایی و تله‌ها'];
-const SOLVER_STANDARD_SEC = 45;
-
-export function SolverPage() {
-  const activeChapter = useActiveChapter();
-  const [stage, ST] = useState(0);
-  const [playing, P] = useState(false);
-  const [fast, F] = useState(false);
-  const [prediction, PR] = useState<number | null>(null);
-  const [answered, ANS] = useState<number | null>(null);
-  const [showAll, SA] = useState(false);
-  const [rapid, R] = useState(false);
-  const [problem, QP] = useState(0);
-  const timer = useSplitTimer(activeChapter?.id || 'بدون فصل', 'ریاضی');
-  const q = solverDemos[problem];
-  const labels = SOLVER_STAGES;
-  const userSec = timer.times.reduce((a, b) => a + b, 0);
-
-  useEffect(() => {
-    if (!playing) return;
-    if (stage === 1 && prediction === null) { P(false); return; }
-    const id = window.setTimeout(() => {
-      if (stage >= 3) { P(false); return; }
-      ST(stage + 1);
-      if (stage + 1 === 1 && prediction === null) P(false);
-    }, fast ? 1100 : 1700);
-    return () => clearTimeout(id);
-  }, [playing, stage, fast, prediction]);
-
-  const clauses = q.prompt.split(/(?<=[.؟!])\s*/).filter(Boolean);
-  const why = (i: number) => {
-    if (i === q.answer) return q.proof;
-    if (q.id === 's1') return [
-      'تناسب خطی انرژی با سرعت را فرض کرده‌اید؛ انرژی جنبشی با مربع سرعت تغییر می‌کند.',
-      'نسبت سرعت را درست گرفته‌اید، اما باید آن را به توان دو برسانید.',
-      'رابطه را وارونه کرده‌اید؛ با افزایش سرعت، انرژی جنبشی کاهش نمی‌یابد.',
-    ][i] || 'این گزینه با نسبت مربع سرعت سازگار نیست.';
-    return [
-      'اختلاف مختصات را برعکس تقسیم کرده‌اید؛ شیب برابر تغییر عمودی بر تغییر افقی است.',
-      'این مقدار از تقسیم جابه‌جایی عمودی بر افقی به‌دست نمی‌آید.',
-      'ضرب مختصات، شیب خط را نشان نمی‌دهد.',
-    ][i] || 'این گزینه با تعریف شیب سازگار نیست.';
-  };
-  const choose = (i: number) => {
-    ANS(i);
-    if (stage === 1) { PR(i); P(true); }
-  };
-  const goStage = (i: number) => {
-    ST(i);
-    if (i === 1 && prediction === null) P(false);
-    ANS(null);
-  };
-  const nextStep = () => {
-    if (stage === 3) { ST(0); PR(null); ANS(null); QP((problem + 1) % solverDemos.length); SA(false); }
-    else goStage(stage + 1);
-  };
-
-  return <div className="ws solver-page">
-    <div className="page-bar">
-      <div className="page-bar-title">
-        <span className="page-badge tone-rose"><Activity size={13} />میدان کنکور</span>
-        <h1>تست و حل متحرک</h1>
-        <span className="page-sub">از تصویرسازی مسئله تا میانبر، گام‌به‌گام پیش بروید.</span>
-      </div>
-      <div className="page-bar-tools">
-        <span className="ep-pill"><Target size={12} />دشواری متوسط</span>
-        <span className="ep-pill"><Clock size={12} />وزن ۱ تست</span>
-        <span className="chapter-pill" title={activeChapter?.title}><i /><span>فصل فعال · {activeChapter?.title || 'فصل آغازین'}</span></span>
-      </div>
-    </div>
-
-    <div className="solver-timeline">
-      <div className="solver-steps" role="tablist" aria-label="مراحل حل">
-        {labels.map((x, i) => {
-          const done = i < stage, cur = i === stage;
-          return <span className="solver-step-wrap" key={x}>
-            <button type="button" role="tab" aria-selected={cur} className={`solver-step${cur ? ' active' : done ? ' done' : ''}`} onClick={() => goStage(i)}>
-              <i>{done ? '✓' : toPersianDigits(i + 1)}</i><span>{x}</span>
-            </button>
-            {i < labels.length - 1 && <span className="solver-link" aria-hidden="true" style={{'--fill': done || cur ? 1 : 0} as CSSProperties} />}
-          </span>;
-        })}
-      </div>
-      <div className="autoplay-controls">
-        <button type="button" className="ep-btn-secondary autoplay-btn" onClick={() => P(!playing)}>
-          {playing ? <Pause size={13} /> : <Play size={13} />}{playing ? 'توقف' : 'پخش خودکار'}
-        </button>
-        <button type="button" className="speed-pill" onClick={() => F(!fast)} aria-label="سرعت پخش">{fast ? '۱٫۵×' : '۱×'}</button>
-      </div>
-    </div>
-
-    <article className="card solver-card">
-      <div className="engine-card-top">
-        <div className="badge-row">
-          <span className="ep-pill is-accent"><Activity size={12} />تست کنکوری</span>
-          <span className="ep-pill">دشواری متوسط</span>
-        </div>
-        <div className="mode-switch" role="tablist" aria-label="روش حل">
-          <button type="button" role="tab" aria-selected={!rapid} className={!rapid ? 'selected' : ''} onClick={() => R(false)}>روش تشریحی امتحان نهایی</button>
-          <button type="button" role="tab" aria-selected={rapid} className={rapid ? 'selected' : ''} onClick={() => R(true)}>میانبر سریع کنکوری</button>
-        </div>
-      </div>
-
-      <h2>{q.title}</h2>
-      <div className="clause-prompt">
-        {clauses.map((clause, i) => <span className={stage >= i ? 'clause-lit' : ''} key={`${i}-${clause}`}>{clause} </span>)}
-      </div>
-
-      {/* live split-timer strip: you vs Konkur standard */}
-      <div className="timer-strip" aria-label="زمان حل شما در برابر زمان استاندارد کنکور">
-        <div className="timer-strip-row">
-          <span className="timer-strip-label">زمان حل شما</span>
-          <div className="timer-strip-bar"><i style={{width: `${Math.min(100, Math.max(2, (userSec / SOLVER_STANDARD_SEC) * 100))}%`}} className={userSec > SOLVER_STANDARD_SEC ? 'is-over' : ''} /></div>
-          <span className="timer-strip-value">{toPersianDigits(userSec)} ثانیه</span>
-        </div>
-        <div className="timer-strip-row is-standard">
-          <span className="timer-strip-label">زمان استاندارد کنکور</span>
-          <div className="timer-strip-bar"><i style={{width: '100%'}} /></div>
-          <span className="timer-strip-value">{toPersianDigits(SOLVER_STANDARD_SEC)} ثانیه</span>
-        </div>
-      </div>
-
-      <div className="solver-timer">
-        <strong>{timer.phases[timer.phase]}</strong>
-        <span className="timer-sec">· <span dir="ltr">{toPersianDigits(timer.times[timer.phase])}</span> ثانیه</span>
-        <button type="button" className="ep-btn-secondary tiny" onClick={() => timer.setRunning(!timer.running)}>{timer.running ? 'توقف زمان‌سنج' : 'شروع زمان‌سنج'}</button>
-        <button type="button" className="ep-btn-secondary tiny" onClick={() => { timer.next(); if (timer.phase === 2) timer.save('درست'); }}>گام بعدی</button>
-        <span className="timer-phase" style={{marginInlineStart: 'auto'}}>مرحلهٔ {toPersianDigits(timer.phase + 1)} از {toPersianDigits(3)}</span>
-      </div>
-
-      <div className={`morph-card${rapid ? ' is-rapid' : ''}`}>
-        <div className="morph-head">
-          <span className="morph-badge"><RotateCw size={13} />{rapid ? 'میانبر سریع کنکوری' : 'روش تشریحی امتحان نهایی'}</span>
-          <span className="morph-hint">{rapid ? 'کوتاه‌ترین مسیر تا پاسخ درست' : 'گام‌های کامل برای گرفتن نمرهٔ برگه'}</span>
-        </div>
-        <div className="morph-body" key={`${problem}-${rapid}-${stage}`}>
-          <p>{stage === 0
-            ? 'داده‌ها و خواسته را از متن جدا کنید.'
-            : stage === 1
-              ? (prediction === null ? 'پیش از دیدن تحلیل، گزینهٔ خود را انتخاب و دام آن را بررسی کنید.' : 'پیش‌بینی ثبت شد؛ ادامه بدهید تا کالبدشکافی هر ۴ گزینه را ببینید.')
-              : stage === 2
-                ? (rapid ? q.shortcut : q.proof)
-                : 'اکنون روش را در زمان هدف ۴۵ ثانیه مرور کنید.'}</p>
-          {stage === 2 && <small>{rapid ? 'میانبر: بدون محاسبهٔ کامل، الگو را بشناسید.' : 'روش تشریحی: گام‌های قابل نمره‌گرفتن در برگه.'}</small>}
-        </div>
-      </div>
-
-      {stage === 1 && prediction === null && (
-        <div className="trap-alert"><Info size={15} /><span>پخش در این گام مکث می‌کند؛ برای ادامه، یک گزینه را به‌عنوان پیش‌بینی برگزینید.</span></div>
-      )}
-
-      <div className="option-dissection">
-        <div className="engine-card-top">
-          <h3>کالبدشکافی هر ۴ گزینه</h3>
-          <button type="button" className="ep-btn-secondary tiny" onClick={() => SA(!showAll)}>
-            {showAll ? 'پنهان کردن تحلیل‌ها' : 'نمایش تحلیل هر ۴ گزینه'}
-          </button>
-        </div>
-        <div className="option-list">
-          {q.options.map((o, i) => (
-            <button type="button" key={i}
-              className={`dissection-option ${answered === i ? 'answer-picked' : ''} ${answered !== null || showAll ? (i === q.answer ? 'option-right' : 'option-wrong') : ''}`}
-              onClick={() => choose(i)}>
-              <b>{['الف', 'ب', 'ج', 'د'][i]}</b>
-              <span>{o}</span>
-              {(answered !== null || showAll) && <small>{why(i)}</small>}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      <div className="engine-actions">
-        <button type="button" className="ep-btn-secondary" onClick={() => { ST(Math.max(0, stage - 1)); P(false); }}><ArrowRight size={14} />گام قبلی</button>
-        <button type="button" className="ep-btn-primary" onClick={nextStep}>{stage === 3 ? 'تمرین دوباره' : 'گام بعدی'}<ArrowLeft size={14} /></button>
-      </div>
-    </article>
-  </div>;
-}
-
-/* ================================================================== */
-/*  /nahaei                                                            */
-/* ================================================================== */
-export function NahaeiPage() {
-  const activeChapter = useActiveChapter();
-  const [idx, I] = useState(0);
-  const [answers, A] = useState(['', '', '']);
-  const [submitted, S] = useState(false);
-  const q = rubricDemos[idx];
-  const steps = idx === 0
-    ? [
-        {prompt: 'قضیه را با واژهٔ کار خالص بیان کنید.', key: 'کار خالص', key2: 'برابر'},
-        {prompt: 'کمیت تغییرکرده را مشخص کنید.', key: 'تغییر انرژی جنبشی', key2: 'اختلاف'},
-        {prompt: 'شرط سامانه را ذکر کنید.', key: 'منزوی', key2: 'سامانه'},
-      ]
-    : [
-        {prompt: 'منبع انرژی فرایند را بنویسید.', key: 'انرژی شیمیایی', key2: 'نور'},
-        {prompt: 'رنگ‌دانهٔ جذب‌کنندهٔ نور را نام ببرید.', key: 'کلروفیل', key2: 'جذب'},
-        {prompt: 'شرط لازم برای آغاز فرایند را ذکر کنید.', key: 'نور', key2: 'لازم'},
-      ];
-  const matched = steps.map((st, i) => {
-    const answer = normalizePersianText(answers[i] || '');
-    return [answer.includes(normalizePersianText(st.key)), answer.includes(normalizePersianText(st.key2))];
-  });
-  const complete = matched.map(v => v.every(Boolean));
-  const score = matched.reduce((sum, v) => sum + v.filter(Boolean).length * 0.25, 0);
-  const missingKeywords = steps.flatMap((st, i) => [...(!matched[i][0] ? [st.key] : []), ...(!matched[i][1] ? [st.key2] : [])]);
-  const earnedKeywords = steps.flatMap((st, i) => [...(matched[i][0] ? [st.key] : []), ...(matched[i][1] ? [st.key2] : [])]);
-  const full = idx === 0
-    ? ['کار خالص برابر تغییر انرژی جنبشی است.', 'تغییر انرژی جنبشی برابر اختلاف انرژی جنبشی پایانی و آغازین است.', 'این بیان برای سامانهٔ منزوی است.']
-    : ['نور فراهم‌کنندهٔ انرژی شیمیایی فرایند است.', 'کلروفیل انرژی نور را جذب می‌کند.', 'وجود نور برای آغاز فتوسنتز لازم است.'];
-  const fill = (missing: boolean) => {
-    const next = [...full];
-    if (missing) next[1] = idx === 0 ? 'تغییر انرژی جنبشی با کار خالص برابر است.' : 'کلروفیل انرژی نور را دریافت می‌کند.';
-    A(next);
-    S(true);
-  };
-  const pct = submitted ? Math.max(0, Math.min(100, (score / 1.5) * 100)) : 0;
-  const R = 46;
-  const C = 2 * Math.PI * R;
-
-  return <div className="ws nahaei-page">
-    <div className="page-bar">
-      <div className="page-bar-title">
-        <span className="page-badge tone-orange"><GraduationCap size={13} />امتحان نهایی ۶۰٪</span>
-        <h1>میز امتحان نهایی</h1>
-        <span className="page-sub">هر گام را جداگانه بنویسید؛ بازخورد بر پایهٔ کلیدواژه‌های پاسخ‌نامه است.</span>
-      </div>
-      <div className="page-bar-tools">
-        <span className="ep-pill is-accent"><Target size={12} />بارم کل: ۱٫۵ نمره</span>
-        <span className="ep-pill"><Clock size={12} />زمان پیشنهادی: ۶ دقیقه</span>
-        <span className="chapter-pill" title={activeChapter?.title}><i /><span>فصل فعال · {activeChapter?.title || 'فصل آغازین'}</span></span>
-      </div>
-    </div>
-
-    <div className="exam-grid">
-      <article className="card exam-card">
-        <div className="engine-card-top">
-          <span className="ep-pill"><GraduationCap size={12} />پاسخ تشریحی · پایه دوازدهم</span>
-          <span className="exam-score-badge">بارم سؤال: ۱٫۵ از ۲۰</span>
-        </div>
-        <h2>{q.title}</h2>
-        <p className="question-line">{q.prompt}</p>
-        {q.formula && <div className="exam-formula"><span className="lsn-formula-label">رابطهٔ کلیدی</span><div className="lsn-formula-well"><Formula value={q.formula} /></div></div>}
-
-        {steps.map((st, i) => (
-          <section className="answer-step" key={st.key}>
-            <div className="step-top">
-              <strong><span className="step-num" aria-hidden="true">{toPersianDigits(i + 1)}</span><span>گام {toPersianDigits(i + 1)}<i aria-hidden="true">·</i>{st.prompt}</span></strong>
-              <div className="step-badges">
-                <span className="step-mark">۰٫۵ نمره</span>
-                <span className={`step-status ${!submitted ? 'waiting' : complete[i] ? 'complete' : 'incomplete'}`}>
-                  {!submitted ? 'در انتظار بررسی' : complete[i] ? 'کامل +۰٫۵ نمره' : 'ناقص • کلیدواژه جاافتاده'}
-                </span>
-              </div>
-            </div>
-            <textarea
-              value={answers[i]}
-              aria-label={`پاسخ گام ${toPersianDigits(i + 1)}`}
-              onChange={e => { A(v => v.map((x, j) => (j === i ? e.target.value : x))); S(false); }}
-              placeholder="پاسخ این گام را بنویسید…"
-            />
-          </section>
-        ))}
-
-        <div className="exam-actions">
-          <span className="exam-actions-label">نمونه‌پاسخ:</span>
-          <button type="button" className="ep-btn-secondary tiny" onClick={() => fill(false)}>پاسخ نمونه کامل</button>
-          <button type="button" className="ep-btn-secondary tiny" onClick={() => fill(true)}>پاسخ نمونه با یک نقص</button>
-          <button type="button" className="ep-btn-secondary tiny scan-placeholder" disabled><ScanLine size={13} />اسکن برگه دست‌نویس (به‌زودی)</button>
-          <button type="button" className="ep-btn-primary exam-submit" onClick={() => S(true)}><CheckCircle2 size={15} />تصحیح برگه با بارم رسمی</button>
-        </div>
-      </article>
-
-      <aside className="card rubric-card exam-side" aria-live="polite">
-        <span className="tb-side-tag"><GraduationCap size={13} />بارم‌بندی رسمی مصحح</span>
-        <div className="score-ring" role="img" aria-label={`نمره ${faNum(submitted ? score : 0, 2)} از ۱٫۵`}>
-          <svg viewBox="0 0 118 118" aria-hidden="true">
-            <circle className="ring-track" cx="59" cy="59" r={R} />
-            <circle className="ring-fill" cx="59" cy="59" r={R}
-              strokeDasharray={C.toFixed(1)} strokeDashoffset={(C * (1 - pct / 100)).toFixed(1)} />
-          </svg>
-          <strong dir="ltr">{faNum(submitted ? score : 0, 2)}</strong>
-          <small>از ۱٫۵ نمره</small>
-        </div>
-        <p className="score-caption">معادل <b dir="ltr">{faNum(submitted ? (score / 1.5) * 20 : 0, 1)}</b> از ۲۰ نمرهٔ برگهٔ نهایی</p>
-        <div className="rubric-checklist">
-          {steps.map((st, i) => (
-            <div className={submitted ? (complete[i] ? 'rubric-ok' : 'rubric-needed') : ''} key={st.key}>
-              <span>{submitted ? (complete[i] ? '✓' : '!') : '·'}</span>
-              <label>{st.key} · {st.key2}</label>
-              <b>{submitted ? `+${faNum(matched[i].filter(Boolean).length * 0.25, 2)}` : 'در انتظار'}</b>
-            </div>
-          ))}
-        </div>
-        {submitted && (
-          <div className="rubric-chips" aria-label="تشخیص کلیدواژه‌ها">
-            {earnedKeywords.map(k => <span key={`ok-${k}`} className="rubric-chip ok">✓ {k}</span>)}
-            {missingKeywords.map(k => <span key={`miss-${k}`} className="rubric-chip miss">! {k}</span>)}
-          </div>
-        )}
-        {submitted && missingKeywords.length > 0 && (
-          <div className="rubric-warning">
-            کلیدواژه‌های رسمی جاافتاده: «{missingKeywords.join('، ')}»؛ هر مورد ۰٫۲۵ نمره از دست‌رفته دارد (مجموع: −{faNum(missingKeywords.length * 0.25, 2)}).
-          </div>
-        )}
-        <div className="workspace-rule" />
-        <h3>فعالیت کتاب درسی</h3>
-        <p>{q.activity}</p>
-        <button type="button" className="ep-btn-secondary tiny" style={{alignSelf: 'flex-start', margin: 0}} onClick={() => { I((idx + 1) % rubricDemos.length); A(['', '', '']); S(false); }}>فعالیت بعدی</button>
-      </aside>
-    </div>
-  </div>;
-}
+export {SolverPage, NahaeiPage} from './ExamEngines';
 
 /* ================================================================== */
 /*  /speed                                                             */
@@ -885,15 +544,7 @@ function Telemetry() {
 }
 
 function formatFsrsInterval(ms: number) {
-  const mins = Math.max(0, Math.round(ms / 60000));
-  if (mins < 60) return mins < 1 ? 'کمتر از یک دقیقه' : `${toPersianDigits(mins)} دقیقه`;
-  const hours = Math.round(mins / 60);
-  if (hours < 24) return `${toPersianDigits(hours)} ساعت`;
-  const days = Math.round(hours / 24);
-  if (days < 7) return `${toPersianDigits(days)} روز`;
-  const weeks = Math.round(days / 7);
-  if (weeks < 5) return `${toPersianDigits(weeks)} هفته`;
-  return `${toPersianDigits(Math.max(1, Math.round(days / 30)))} ماه`;
+  return fmtInterval(ms, toPersianDigits);
 }
 
 const DECKS = [
@@ -944,7 +595,7 @@ function Review({category, setCategory, rating, setRating}: {category: string; s
   useEffect(() => { V(false); SEEN([]); }, [category]);
 
   const previews = scheduler.repeat(card, new Date());
-  const ratings = [['دوباره', Rating.Again, 'r-again'], ['سخت', Rating.Hard, 'r-hard'], ['خوب', Rating.Good, 'r-good'], ['آسان', Rating.Easy, 'r-easy']] as const;
+  const ratings = [[RATING_LABELS[0], Rating.Again, 'r-again'], [RATING_LABELS[1], Rating.Hard, 'r-hard'], [RATING_LABELS[2], Rating.Good, 'r-good'], [RATING_LABELS[3], Rating.Easy, 'r-easy']] as const;
   const offset = CATEGORIES.find(c => c.key === category)?.offset ?? 0;
   const item = DECKS[(cardIndex + offset) % 3];
 
@@ -970,6 +621,22 @@ function Review({category, setCategory, rating, setRating}: {category: string; s
       V(false);
     }).catch(() => {});
   };
+
+  // Keyboard: 1–4 rate the revealed card, Space reveals it (only when focus is not in a field or button).
+  const commitRef = useRef<(i: number) => void>(() => {});
+  commitRef.current = i => { if (revealed && due > 0 && !loading) commit(ratings[i][0], ratings[i][1]); };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return;
+      const idx = ratingIndexForKey(e.key);
+      if (idx !== null && revealed) { e.preventDefault(); commitRef.current(idx); return; }
+      if (e.key === ' ' && (!target || target === document.body || target.tagName === 'BODY')) { e.preventDefault(); V(v => !v); }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [revealed]);
 
   // retention curve (reviewCount pushes the curve up)
   const retPts = Array.from({length: 13}, (_, i) => {
@@ -1038,6 +705,9 @@ function Review({category, setCategory, rating, setRating}: {category: string; s
                   );
                 })}
               </div>
+              <p className="shortcut-legend" aria-label="میان‌برهای صفحه‌کلید">
+                <span><kbd>۱</kbd> دوباره</span><span><kbd>۲</kbd> سخت</span><span><kbd>۳</kbd> خوب</span><span><kbd>۴</kbd> عالی</span><span><kbd>Space</kbd> نمایش پاسخ</span>
+              </p>
             </>}
           </>}
     </article>
