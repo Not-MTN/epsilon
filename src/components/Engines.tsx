@@ -5,7 +5,7 @@ import dynamic from 'next/dynamic';
 import {
   Lightbulb, ChevronDown, ArrowLeft, ArrowRight, Info, Play, Pause, RotateCcw,
   ScanLine, BookOpen, GraduationCap, Activity, ListChecks, Sparkles, Layers,
-  Eye, Target, Clock, Flag, CheckCircle2, RotateCw, Lock,
+  Eye, Target, Clock, Flag, CheckCircle2, RotateCw, Lock, FlaskConical,
 } from 'lucide-react';
 import {createEmptyCard, fsrs, Rating, type Card} from 'ts-fsrs';
 import {renderSafeMath} from '@/lib/math';
@@ -95,6 +95,7 @@ export function LessonPage() {
   const [selected, setSelected] = useState(0);
   const [noteOpen, setNoteOpen] = useState(false);
   const [check, setCheck] = useState(false);
+  const [labOpen, setLabOpen] = useState(false);
 
   useEffect(() => {
     const m = chapters.find(c => c.id === chapterKey);
@@ -145,7 +146,13 @@ export function LessonPage() {
 
       {/* Left column (7/12): embedded interactive experiment */}
       <div className="lsn-stage">
-        <EmbeddedLab embedded initial={data.embeddedLab || 'physics'} />
+        {index === 0 && !labOpen
+          ? <div className="lsn-lab-gate lsn-card">
+              <span className="lsn-eyebrow"><FlaskConical size={12} />آزمایش تعاملی</span>
+              <p>در گام شهود، فقط مفهوم را بخوان و حدس بزن. آزمایش تعاملی این فصل از گام «کاوش» به بعد نمایش داده می‌شود؛ اگر زودتر می‌خواهی، همین حالا باز کن.</p>
+              <button type="button" className="ep-btn-secondary" onClick={() => setLabOpen(true)}><FlaskConical size={15} />باز کردن آزمایش تعاملی این فصل</button>
+            </div>
+          : <EmbeddedLab embedded initial={data.embeddedLab || 'physics'} />}
         <div className="lsn-card lsn-steps-card">
           <span className="lsn-eyebrow is-mint"><Flag size={12} />گام‌های حل · مسیر پیشنهادی</span>
           <div className="lsn-steps-list">
@@ -160,11 +167,6 @@ export function LessonPage() {
 /* ================================================================== */
 /*  /lab                                                               */
 /* ================================================================== */
-export function LabPage() {
-  return <div className="ws lab-page">
-    <EmbeddedLab />
-  </div>;
-}
 
 /* ================================================================== */
 /*  /textbook                                                          */

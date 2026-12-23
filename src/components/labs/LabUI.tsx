@@ -35,10 +35,10 @@ export const ltr=(value:number|string,digits=0):string=>{
 /** Persian-digit math text with a leading LRM, for `<text direction="ltr">` in SVG. */
 export const svgMath=(text:string):string=>`\u200E${text}`;
 
-export function LabModeToggle({mission,onChange,compact=false}:{mission:boolean;onChange:(mission:boolean)=>void;compact?:boolean}){
+export function LabModeToggle({mission,onChange,compact=false,labels=['ماموریت آموزشی','آزمایش آزاد']}:{mission:boolean;onChange:(mission:boolean)=>void;compact?:boolean;labels?:[string,string]}){
   return <div className={`seg-toggle${compact?' compact':''}`} role="tablist" aria-label="حالت آزمایشگاه">
-    <button role="tab" aria-selected={mission} className={mission?'active':''} onClick={()=>onChange(true)}>ماموریت آموزشی</button>
-    <button role="tab" aria-selected={!mission} className={!mission?'active':''} onClick={()=>onChange(false)}>آزمایش آزاد</button>
+    <button role="tab" aria-selected={mission} className={mission?'active':''} onClick={()=>onChange(true)}>{labels[0]}</button>
+    <button role="tab" aria-selected={!mission} className={!mission?'active':''} onClick={()=>onChange(false)}>{labels[1]}</button>
   </div>;
 }
 

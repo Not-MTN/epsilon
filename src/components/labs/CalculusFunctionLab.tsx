@@ -1,236 +1,256 @@
 'use client';
-import {useRef,useState} from 'react';
-import {LabMission,LabModeToggle,MissionDone,fa,faLtr} from './LabUI';
+import {useMemo, useRef, useState} from 'react';
+import {Eye, EyeOff, ZoomIn, ZoomOut, RotateCcw, Crosshair} from 'lucide-react';
+import {LabMission, LabModeToggle, MissionDone, fa, faSigned} from './LabUI';
+import {compileMath, findIntersections, parseMath} from '@/lib/mathParser';
 
-type FnKind='sq'|'cubic'|'sin';
-const FNS:Record<FnKind,{label:string;f:(x:number)=>number;d:(x:number)=>number;yMin:number;yMax:number}> = {
-  sq:{label:'x²',f:x=>x*x,d:x=>2*x,yMin:-1.1,yMax:7.4},
-  cubic:{label:'x³ − 3x',f:x=>x**3-3*x,d:x=>3*x*x-3,yMin:-3.6,yMax:3.6},
-  sin:{label:'sin(x)',f:x=>Math.sin(x),d:x=>Math.cos(x),yMin:-1.3,yMax:1.3},
-};
+type FnSlot = {text: string; on: boolean; color: string; label: string};
 
-const W=700,H=420;
-const PAD={l:56,r:26,t:46,b:48};
-const clamp=(v:number,min:number,max:number)=>Math.max(min,Math.min(max,v));
+const COLORS = {f: '#2554EB', g: '#059669', h: '#7C3AED'} as const;
+const PRESETS: Array<{label: string; f: string; g: string; h: string}> = [
+  {label: 'سهمی و خط', f: 'x^2-2x', g: '2x-1', h: ''},
+  {label: 'درجه سوم', f: 'x^3-3x', g: 'x+1', h: ''},
+  {label: 'مثلثاتی', f: 'sin(x)', g: 'x/2', h: 'cos(x)'},
+];
 
-export default function CalculusFunctionLab(controlled:{mission?:boolean;onMission?:(v:boolean)=>void}={}){
-  const [missionLocal,Mlocal]=useState(true);
-  const mission=controlled.mission??missionLocal;
-  const M=(v:boolean)=>{ if(controlled.onMission) controlled.onMission(v); else Mlocal(v); };
-  const controlledMode=controlled.mission!==undefined;
-  const [kind,K]=useState<FnKind>('sq');
-  const [x0,setX0]=useState(1.2);
-  const [dx,setDx]=useState(0.8);
-  const [done,DONE]=useState(false);
-  const svgRef=useRef<SVGSVGElement>(null);
+const W = 640, H = 440, PAD = 36;
+const DEFAULT_XR = 6;
+const XR_MIN = 1.5, XR_MAX = 14;
+const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 
-  const fn=FNS[kind];
-  const xA=clamp(x0,-2.7,2.7);
-  const xB=clamp(xA+dx,-2.7,2.7);
-  const f=fn.f;
-  const df=fn.d;
-  const xMin=-3,xMax=3;
-  const yMin=fn.yMin,yMax=fn.yMax;
-  const px=(x:number)=>PAD.l+((x-xMin)/(xMax-xMin))*(W-PAD.l-PAD.r);
-  const py=(y:number)=>PAD.t+(1-(y-yMin)/(yMax-yMin))*(H-PAD.t-PAD.b);
-  const unpx=(sx:number)=>xMin+((sx-PAD.l)/(W-PAD.l-PAD.r))*(xMax-xMin);
+/** Persian label for a number inside an LTR math context, with an explicit minus on the left. */
+const num = (v: number, d = 2) => (v < 0 ? faSigned(v, d) : fa(v, d));
 
-  const slope=(f(xB)-f(xA))/(xB-xA||1e-9);
+export default function CalculusFunctionLab(controlled: {mission?: boolean; onMission?: (v: boolean) => void} = {}) {
+  const [missionLocal, Mlocal] = useState(true);
+  const mission = controlled.mission ?? missionLocal;
+  const M = (v: boolean) => { if (controlled.onMission) controlled.onMission(v); else Mlocal(v); };
+  const controlledMode = controlled.mission !== undefined;
 
-  // clip a line y=m(x-xA)+yA to the visible y range
-  const clipLine=(yAt:(x:number)=>number)=>{
-    const pts:Array<[number,number]>=[];const steps=90;
-    for(let i=0;i<=steps;i++){
-      const x=xMin+(i/steps)*(xMax-xMin);
-      const y=yAt(x);
-      if(y>=yMin-0.001&&y<=yMax+0.001)pts.push([px(x),py(y)]);
+  const [slots, setSlots] = useState<FnSlot[]>([
+    {text: 'x^2-2x', on: true, color: COLORS.f, label: 'f(x)'},
+    {text: '2x-1', on: true, color: COLORS.g, label: 'g(x)'},
+    {text: '', on: false, color: COLORS.h, label: 'h(x)'},
+  ]);
+  const [x0, setX0] = useState(1.2);
+  const [xr, setXr] = useState(DEFAULT_XR);
+  const [tangent, setTangent] = useState(true);
+  const [activeHit, setActiveHit] = useState<number | null>(null);
+  const svgRef = useRef<SVGSVGElement>(null);
+
+  const setSlot = (i: number, patch: Partial<FnSlot>) =>
+    setSlots(s => s.map((x, k) => (k === i ? {...x, ...patch} : x)));
+
+  const compiled = useMemo(() => slots.map(s => {
+    const r = parseMath(s.text);
+    return {ok: r.ok, fn: r.ok ? compileMath(s.text) : null, error: r.ok ? '' : r.error, hint: r.ok ? '' : r.hint, empty: s.text.trim() === ''};
+  }), [slots]);
+
+  const visible = slots.map((s, i) => ({...s, i, c: compiled[i]})).filter(s => s.on && s.c.fn);
+  const fF = compiled[0].fn, fG = compiled[1].fn;
+  const yr = xr * (H / 2 - PAD) / (W / 2 - PAD); // keep a 1:1 aspect ratio
+  const sx = (W / 2 - PAD) / xr;
+  const px = (x: number) => W / 2 + x * sx;
+  const py = (y: number) => H / 2 - y * sx;
+  const unpx = (p: number) => (p - W / 2) / sx;
+
+  const pathFor = (fn: (x: number) => number) => {
+    let d = '', pen = false, prev = NaN;
+    const steps = 320;
+    for (let i = 0; i <= steps; i++) {
+      const x = -xr + (2 * xr * i) / steps;
+      const y = fn(x);
+      if (!Number.isFinite(y) || Math.abs(y) > yr * 6) { pen = false; prev = NaN; continue; }
+      if (Number.isFinite(prev) && Math.abs(y - prev) > yr * 1.5) pen = false; // asymptote/jump
+      d += `${pen ? 'L' : 'M'}${px(x).toFixed(1)} ${py(y).toFixed(1)} `;
+      pen = true;
+      prev = y;
     }
-    if(pts.length<2)return '';
-    return pts.map((p,i)=>`${i?'L':'M'} ${p[0].toFixed(1)} ${p[1].toFixed(1)}`).join(' ');
+    return d;
   };
 
-  const curve=()=>{
-    const pts:string[]=[];const steps=180;
-    for(let i=0;i<=steps;i++){
-      const x=xMin+(i/steps)*(xMax-xMin);
-      pts.push(`${i?'L':'M'} ${px(x).toFixed(1)} ${py(f(x)).toFixed(1)}`);
-    }
-    return pts.join(' ');
+  // intersections of f and g (only when both are visible and valid)
+  const bothOn = slots[0].on && slots[1].on && !!fF && !!fG;
+  const hits = useMemo(() => {
+    if (!bothOn || !fF || !fG) return [] as number[];
+    return findIntersections(fF, fG, -xr, xr, 800);
+  }, [bothOn, fF, fG, xr]);
+  const hitRows = hits.map(x => ({x, fx: fF!(x), gx: fG!(x)}));
+
+  // tangent (numeric derivative of f at x0)
+  const fx0 = fF ? fF(x0) : NaN;
+  const h = 1e-5;
+  const slope = fF ? (fF(x0 + h) - fF(x0 - h)) / (2 * h) : NaN;
+  const tangentReady = Number.isFinite(fx0) && Number.isFinite(slope);
+
+  const missionDone = mission && hits.length > 0;
+
+  const svgPoint = (ev: React.PointerEvent<SVGSVGElement>) => {
+    const svg = svgRef.current;
+    if (!svg) return {x: 0, y: 0};
+    const r = svg.getBoundingClientRect();
+    return {x: (ev.clientX - r.left) * (W / r.width), y: (ev.clientY - r.top) * (H / r.height)};
+  };
+  const onPointerMove = (ev: React.PointerEvent<SVGSVGElement>) => {
+    if (!ev.buttons || !tangentReady) return;
+    const p = svgPoint(ev);
+    if (Math.hypot(p.x - px(x0), p.y - py(fx0)) > 40) return;
+    setX0(clamp(unpx(p.x), -xr + 0.05, xr - 0.05));
   };
 
-  // highlight dot under the active secant zone
-  const zoneR=(dx/2)/(xMax-xMin)*(W-PAD.l-PAD.r);
+  const zoom = (k: number) => setXr(v => clamp(v * k, XR_MIN, XR_MAX));
+  const reset = () => { setXr(DEFAULT_XR); setX0(1.2); setActiveHit(null); };
 
-  const stepX=[-3,-2,-1,0,1,2,3];
-  const yTicks=(()=>{
-    const out:number[]=[];
-    for(let v=Math.ceil(yMin);v<=Math.floor(yMax);v++)if(v!==0)out.push(v);
-    return out;
-  })();
-  const gridX=Array.from({length:12},(_,i)=>xMin+((xMax-xMin)*i)/12);
-  const gridY=Array.from({length:8},(_,i)=>yMin+((yMax-yMin)*i)/8);
+  // ticks
+  const ticks: number[] = [];
+  const step = xr <= 2.5 ? 0.5 : xr <= 5 ? 1 : xr <= 9 ? 2 : 4;
+  for (let v = Math.ceil(-xr / step) * step; v <= xr + 1e-9; v += step) if (Math.abs(v) > 1e-9) ticks.push(Number(v.toFixed(3)));
 
-  const svgPoint=(ev:React.PointerEvent<SVGSVGElement>)=>{
-    const svg=svgRef.current;if(!svg)return {x:0,y:0};
-    const r=svg.getBoundingClientRect();
-    return {x:(ev.clientX-r.left)*(W/r.width),y:(ev.clientY-r.top)*(H/r.height)};
-  };
+  const active = activeHit !== null && hitRows[activeHit] ? hitRows[activeHit] : null;
 
-  const dragHandle=(ev:React.PointerEvent<SVGSVGElement>)=>{
-    if(!ev.buttons)return;
-    const p=svgPoint(ev);
-    const hx=px(xA),hy=py(clamp(f(xA),yMin,yMax));
-    if(Math.hypot(p.x-hx,p.y-hy)>34)return;
-    const sx=clamp(p.x,PAD.l+4,W-PAD.r-4);
-    const newX=clamp(unpx(sx),-2.7,2.7);
-    setX0(newX);
-    DONE(false);
-  };
+  return (
+    <section className="lab-module cg">
+      {!controlledMode && <div className="lab-topbar">
+        <LabModeToggle mission={mission} onChange={v => M(v)} />
+      </div>}
+      <LabMission mission={mission} title="ماموریت">
+        دو تابع را رسم کنید و نقطه‌های تقاطع آن‌ها را پیدا کنید. سپس نقطهٔ <span dir="ltr">x₀</span> را روی نمودار f بکشید و ببینید خط مماس چگونه شیب لحظه‌ای را نشان می‌دهد.
+      </LabMission>
 
-  const missionReady=mission&&done&&Math.abs(dx-0.1)<0.04;
-
-  // --- x₀ + Δx label: pill offset perpendicular to the secant, away from the dashed line
-  const bxPx=px(xB),byPx=py(clamp(f(xB),yMin,yMax));
-  const axPx=px(xA),ayPx=py(clamp(f(xA),yMin,yMax));
-  const sdx=bxPx-axPx,sdy=byPx-ayPx;
-  const sl=Math.hypot(sdx,sdy)||1;
-  // perpendicular pointing to the upper-right of the secant (screen space Y is down)
-  let nx=-sdy/sl,ny=sdx/sl;
-  if(ny>0){nx=-nx;ny=-ny;}
-  const labelPillW=70,labelPillH=22;
-  const labelCx=clamp(bxPx+nx*30, PAD.l+labelPillW/2+2, W-PAD.r-labelPillW/2-2);
-  const labelCy=clamp(byPx+ny*30, PAD.t+labelPillH/2+2, H-PAD.b-labelPillH/2-2);
-  const labelNx=labelCx+nx*(labelPillW/2+3), labelNy=labelCy+ny*(labelPillH/2+3);
-  const aimDot=!Number.isNaN(labelNx)&&!Number.isNaN(labelNy);
-
-  return <section className="lab-module">
-    {!controlledMode&&<div className="lab-topbar">
-      <LabModeToggle mission={mission} onChange={v=>{M(v);DONE(false)}}/>
-    </div>}
-    <LabMission mission={mission} title="کشف کنید">
-      <span dir="ltr">Δx</span> را کم کنید و ببینید خط قاطع چگونه به خط مماس نزدیک می‌شود.
-    </LabMission>
-
-    <div className="lab-panel">
-      <div className="lab-stage-head">
-        <div className="lab-stage-title">
-          <span className="ep-pill">حسابان · مشتق</span>
-          <h3>شیب مماس در نقطه</h3>
-        </div>
-        <div className="lab-stage-tools">
-          <button className="btn btn-mini" onClick={()=>{setX0(1.2);setDx(0.8);DONE(false);}}>بازنشانی نما</button>
-        </div>
-      </div>
-
-      <div className="calc-grid-wrap">
-        {/* main: cartesian canvas */}
-        <div className="calc-stage">
-          <svg ref={svgRef} className="calc-plane" viewBox={`0 0 ${W} ${H}`} role="img" aria-label="نمودار تابع، خط قاطع و خط مماس"
-            onPointerMove={dragHandle}>
-            <defs>
-              <clipPath id="calcClip"><rect x={PAD.l} y={PAD.t} width={W-PAD.l-PAD.r} height={H-PAD.t-PAD.b} rx="6"/></clipPath>
-              <marker id="calcAxisArrow" markerWidth="8" markerHeight="8" refX="6.5" refY="4" orient="auto">
-                <path d="M0 0.7 L7.5 4 L0 7.3 Z" fill="var(--lab-axis)"/>
-              </marker>
-              <radialGradient id="calcHandleGlow">
-                <stop offset="0" stopColor="var(--blue)" stopOpacity=".42"/>
-                <stop offset="1" stopColor="var(--blue)" stopOpacity="0"/>
-              </radialGradient>
-            </defs>
-
-            <rect x={PAD.l} y={PAD.t} width={W-PAD.l-PAD.r} height={H-PAD.t-PAD.b} fill="var(--surface)" opacity=".55"/>
-
-            {/* gridlines */}
-            <g className="calc-grid">
-              {gridX.map(gx=><line key={`gx-${gx}`} x1={px(gx)} y1={PAD.t} x2={px(gx)} y2={H-PAD.b}/>)}
-              {gridY.map(gy=><line key={`gy-${gy}`} x1={PAD.l} y1={py(gy)} x2={W-PAD.r} y2={py(gy)}/>)}
-            </g>
-
-            {/* axes with arrows */}
-            <line x1={PAD.l} y1={py(0)} x2={W-PAD.r+6} y2={py(0)} className="calc-axis" markerEnd="url(#calcAxisArrow)"/>
-            <line x1={px(0)} y1={H-PAD.b+6} x2={px(0)} y2={PAD.t-6} className="calc-axis" markerEnd="url(#calcAxisArrow)"/>
-            <text x={W-PAD.r+2} y={py(0)-9} textAnchor="end" direction="ltr" className="calc-axis-lbl">x</text>
-            <text x={px(0)-12} y={PAD.t-7} textAnchor="end" direction="ltr" className="calc-axis-lbl">y</text>
-
-            {/* ticks — negatives carry an LRM so the minus always sits on the left */}
-            {stepX.filter(x=>x!==0).map(x=>{
-              const txt=fa(x);
-              return <g key={`tx-${x}`}>
-                <line x1={px(x)} y1={py(0)-4} x2={px(x)} y2={py(0)+4} stroke="var(--lab-axis)" strokeWidth="1.2"/>
-                <text x={px(x)} y={py(0)+18} textAnchor="middle" direction="ltr" unicodeBidi="isolate" className="calc-tick">{x<0?`\u200E${txt}`:txt}</text>
-              </g>;
-            })}
-            {yTicks.map(y=>{
-              const txt=fa(Math.abs(y)<1e-6?0:Number(y.toFixed(1)));
-              return <g key={`ty-${y}`}>
-                <line x1={px(0)-4} y1={py(y)} x2={px(0)+4} y2={py(y)} stroke="var(--lab-axis)" strokeWidth="1.2"/>
-                <text x={px(0)-9} y={py(y)+3.5} textAnchor="end" direction="ltr" unicodeBidi="isolate" className="calc-tick">{y<0?`\u200E${txt}`:txt}</text>
-              </g>;
-            })}
-            <text x={px(0)-9} y={py(0)+18} textAnchor="end" direction="ltr" className="calc-tick">{fa(0)}</text>
-
-            <g clipPath="url(#calcClip)">
-              <rect x={px(Math.min(xA,xB))} y={PAD.t} width={Math.abs(px(xB)-px(xA))} height={H-PAD.t-PAD.b} fill="var(--amber)" opacity=".07"/>
-              <path d={curve()} className="calc-curve"/>
-              <path d={clipLine(x=>f(xA)+df(xA)*(x-xA))} className="calc-tangent"/>
-              <path d={clipLine(x=>f(xA)+slope*(x-xA))} className="calc-secant"/>
-              <line x1={px(xA)} y1={py(f(xA))} x2={px(xA)} y2={py(0)} stroke="var(--blue)" strokeOpacity=".35" strokeDasharray="3 3"/>
-              <line x1={px(xB)} y1={py(f(xB))} x2={px(xB)} y2={py(0)} stroke="var(--amber)" strokeOpacity=".5" strokeDasharray="3 3"/>
-            </g>
-
-            {/* x₀ + Δx point + pill label, offset clear of the secant */}
-            {aimDot&&<line x1={bxPx} y1={byPx} x2={labelNx} y2={labelNy} stroke="var(--amber)" strokeWidth="1.2" strokeDasharray="2 3" opacity=".8"/>}
-            <circle cx={px(xB)} cy={py(clamp(f(xB),yMin,yMax))} r="5.5" fill="var(--amber)" stroke="var(--surface)" strokeWidth="2.2"/>
-            <g transform={`translate(${labelCx.toFixed(1)} ${labelCy.toFixed(1)})`}>
-              <rect x={-labelPillW/2} y={-labelPillH/2} width={labelPillW} height={labelPillH} rx="11" className="calc-point-pill"/>
-              <text x="0" y="4" textAnchor="middle" direction="ltr" unicodeBidi="isolate" className="calc-point-pill-tx">{'x₀ + Δx'}</text>
-            </g>
-
-            <circle cx={px(xA)} cy={py(f(xA))} r="16" fill="url(#calcHandleGlow)"/>
-            <circle cx={px(xA)} cy={py(f(xA))} r="8.5" fill="var(--blue)" stroke="var(--surface)" strokeWidth="2.6" style={{cursor:'grab'}}
-              onPointerDown={ev=>{(ev.currentTarget as SVGCircleElement).setPointerCapture?.(ev.pointerId);}}/>
-            <text x={px(xA)} y={Math.max(py(f(xA))-19,PAD.t+10)} textAnchor="middle" direction="ltr" className="calc-x0-lbl">x₀</text>
-          </svg>
+      <div className="lab-panel cg-panel">
+        <div className="lab-stage-head">
+          <div className="lab-stage-title">
+            <span className="ep-pill">حسابان · مشتق و کاربردها</span>
+            <h3>کارگاه تابع، خط مماس و تقاطع نمودارها</h3>
+          </div>
+          <div className="lab-stage-tools">
+            <button className="btn btn-mini" onClick={() => zoom(0.8)} aria-label="بزرگ‌نمایی"><ZoomIn size={13} />+</button>
+            <button className="btn btn-mini" onClick={() => zoom(1.25)} aria-label="کوچک‌نمایی"><ZoomOut size={13} />−</button>
+            <button className="btn btn-mini" onClick={reset}><RotateCcw size={13} />بازنشانی نما</button>
+          </div>
         </div>
 
-        {/* side panel: controls + readout + equations */}
-        <div className="calc-side">
-          <div className="calc-controls">
-            <div className="calc-pills" role="tablist" aria-label="تابع">
-              {(Object.keys(FNS) as FnKind[]).map(k=>
-                <button key={k} role="tab" aria-selected={kind===k} className={kind===k?'active':''} onClick={()=>{K(k);DONE(false);}}>{FNS[k].label}</button>)}
+        <div className="cg-grid">
+          {/* left: large canvas */}
+          <div className="cg-stage">
+            <svg ref={svgRef} viewBox={`0 0 ${W} ${H}`} className="cg-plane" role="img" aria-label="صفحهٔ مختصات با نمودار توابع، نقاط تقاطع و خط مماس"
+              onPointerMove={onPointerMove} onPointerDown={ev => (ev.currentTarget as SVGSVGElement).setPointerCapture?.(ev.pointerId)}>
+              <rect x="0" y="0" width={W} height={H} className="cg-bg" />
+              {ticks.map(v => <line key={`gx${v}`} x1={px(v)} y1={PAD} x2={px(v)} y2={H - PAD} className="cg-grid-line" />)}
+              {ticks.map(v => <line key={`gy${v}`} x1={PAD} y1={py(v)} x2={W - PAD} y2={py(v)} className="cg-grid-line" />)}
+              <line x1={PAD} y1={py(0)} x2={W - PAD} y2={py(0)} className="cg-axis" />
+              <line x1={px(0)} y1={PAD} x2={px(0)} y2={H - PAD} className="cg-axis" />
+              <text x={W - PAD} y={py(0) - 8} textAnchor="end" direction="ltr" className="cg-axis-lbl">x</text>
+              <text x={px(0) + 8} y={PAD + 4} direction="ltr" className="cg-axis-lbl">y</text>
+              {ticks.map(v => <text key={`tx${v}`} x={px(v)} y={py(0) + 16} textAnchor="middle" direction="ltr" unicodeBidi="isolate" className="cg-tick">{num(v, Number.isInteger(v) ? 0 : 1)}</text>)}
+              {ticks.filter(v => Number.isInteger(v)).map(v => <text key={`ty${v}`} x={px(0) - 8} y={py(v) + 4} textAnchor="end" direction="ltr" unicodeBidi="isolate" className="cg-tick">{num(v, 0)}</text>)}
+              <text x={px(0) - 8} y={py(0) + 16} textAnchor="end" className="cg-tick">{fa(0)}</text>
+
+              <g clipPath="url(#cgClip)">
+                <defs><clipPath id="cgClip"><rect x={PAD} y={PAD} width={W - 2 * PAD} height={H - 2 * PAD} /></clipPath></defs>
+                {visible.map(s => <path key={s.label} d={pathFor(s.c.fn!)} className="cg-curve" style={{stroke: s.color}} />)}
+                {tangent && tangentReady && fF && slots[0].on && (() => {
+                  const y1 = fx0 + slope * (-xr - x0), y2 = fx0 + slope * (xr - x0);
+                  return <line x1={px(-xr)} y1={py(y1)} x2={px(xr)} y2={py(y2)} className="cg-tangent" />;
+                })()}
+                {hitRows.map((r, k) => Number.isFinite(r.fx) && <circle key={`hit${k}`} cx={px(r.x)} cy={py(r.fx)} r={activeHit === k ? 8 : 6} className={`cg-hit${activeHit === k ? ' is-active' : ''}`}
+                  onClick={() => setActiveHit(activeHit === k ? null : k)} role="button" aria-label={`نقطهٔ تقاطع ${num(r.x)}`} />)}
+              </g>
+
+              {tangentReady && slots[0].on && <g>
+                <line x1={px(x0)} y1={py(fx0)} x2={px(x0)} y2={py(0)} className="cg-drop" />
+                <circle cx={px(x0)} cy={py(fx0)} r="16" className="cg-handle-glow" />
+                <circle cx={px(x0)} cy={py(fx0)} r="8" className="cg-handle" style={{cursor: 'grab'}}
+                  onPointerDown={ev => { ev.stopPropagation(); (ev.currentTarget as SVGCircleElement).setPointerCapture?.(ev.pointerId); }} />
+                <text x={px(x0)} y={py(fx0) - 18} textAnchor="middle" direction="ltr" className="cg-x0-lbl">{`x₀ = ${num(x0)}`}</text>
+              </g>}
+
+              {/* curve name tags */}
+              {visible.map((s, k) => {
+                const xTag = xr * 0.72 * (k % 2 ? -1 : 1);
+                const yTag = s.c.fn!(xTag);
+                if (!Number.isFinite(yTag) || Math.abs(yTag) > yr) return null;
+                return <g key={`tag${s.label}`} transform={`translate(${(px(xTag) + 6).toFixed(1)} ${(py(yTag) - 10).toFixed(1)})`}>
+                  <rect x="-2" y="-14" width="58" height="20" rx="10" className="cg-tag" style={{stroke: s.color}} />
+                  <text x="27" y="0" textAnchor="middle" direction="ltr" className="cg-tag-tx" style={{fill: s.color}}>{s.label}</text>
+                </g>;
+              })}
+
+              {active && <g transform={`translate(${px(active.x).toFixed(1)} ${py(active.fx).toFixed(1)})`}>
+                <rect x="-62" y="-40" width="124" height="24" rx="12" className="cg-tip" />
+                <text x="0" y="-24" textAnchor="middle" direction="ltr" className="cg-tip-tx">{`(${num(active.x)}, ${num(active.fx)})`}</text>
+              </g>}
+            </svg>
+            <div className="cg-canvas-foot">
+              <span>نقاط تقاطع: <b>{fa(hits.length)}</b></span>
+              <span>روی نقطهٔ x₀ بکشید تا خط مماس حرکت کند</span>
             </div>
-            <label className="calc-dx">
-              <span>فاصلهٔ <span dir="ltr">Δx</span></span>
-              <input className="rng" type="range" min={0.02} max={2} step={0.01} value={dx}
-                style={{'--p':`${((dx-0.02)/1.98)*100}%`} as React.CSSProperties}
-                onChange={e=>{const v=Number(e.target.value);setDx(v);if(v<=0.1)DONE(true);}}/>
-              <span className="rng-val" dir="ltr">{faLtr(dx,2)}</span>
+          </div>
+
+          {/* right: equations, controls, table */}
+          <aside className="cg-side">
+            <div className="cg-fn-list">
+              <h4>معادلات و آزمایش‌ها</h4>
+              {slots.map((s, i) => {
+                const c = compiled[i];
+                return <div key={s.label} className={`cg-fn${s.on ? '' : ' is-off'}${!c.empty && !c.ok ? ' is-bad' : ''}`} style={{'--c': s.color} as React.CSSProperties}>
+                  <span className="cg-fn-sw" style={{background: s.color}} />
+                  <label className="cg-fn-label" dir="ltr">
+                    <span>{s.label} =</span>
+                    <input value={s.text} dir="ltr" spellCheck={false} inputMode="text" aria-label={`ضابطهٔ ${s.label}`}
+                      placeholder={i === 2 ? 'مثلاً cos(x)' : ''}
+                      onChange={e => setSlot(i, {text: e.target.value.slice(0, 120), on: e.target.value.trim() ? true : s.on})} />
+                  </label>
+                  <button type="button" className="cg-eye" aria-pressed={s.on} aria-label={s.on ? `پنهان کردن ${s.label}` : `نمایش ${s.label}`}
+                    onClick={() => setSlot(i, {on: !s.on})}>{s.on ? <Eye size={14} /> : <EyeOff size={14} />}</button>
+                  {!c.empty && !c.ok && <small className="cg-err" role="alert">{c.error}؛ {c.hint}</small>}
+                </div>;
+              })}
+            </div>
+
+            <div className="cg-presets" role="group" aria-label="نمونه‌ها">
+              {PRESETS.map(p => <button key={p.label} type="button" onClick={() => {
+                setSlots(s => [
+                  {...s[0], text: p.f, on: true},
+                  {...s[1], text: p.g, on: true},
+                  {...s[2], text: p.h, on: !!p.h},
+                ]);
+                setActiveHit(null);
+              }}>{p.label}</button>)}
+            </div>
+
+            <label className="cg-tangent-toggle">
+              <input type="checkbox" checked={tangent} onChange={e => setTangent(e.target.checked)} />
+              خط مماس بر f در x₀
             </label>
-            <div className="calc-x0">
-              <span>نقطهٔ تماس</span>
-              <b>{'x₀ = '}{faLtr(xA,2)}</b>
+
+            <div className="cg-table-wrap">
+              <h4><Crosshair size={13} />جدول مقایسه نقاط</h4>
+              <table className="cg-table">
+                <thead><tr><th>x</th><th>f(x)</th><th>g(x)</th><th>Δy = f − g</th></tr></thead>
+                <tbody>
+                  {tangentReady && <tr><td dir="ltr">{num(x0)}</td><td dir="ltr">{num(fx0)}</td><td dir="ltr">{fG ? num(fG(x0)) : '—'}</td><td dir="ltr">{fG ? num(fx0 - fG(x0)) : '—'}</td></tr>}
+                  {hitRows.slice(0, 4).map((r, k) => <tr key={`row${k}`} className="is-hit" onClick={() => setActiveHit(k)}>
+                    <td dir="ltr">{num(r.x)}</td><td dir="ltr">{num(r.fx)}</td><td dir="ltr">{num(r.gx)}</td><td dir="ltr">{num(r.fx - r.gx, 2)} <span className="cg-badge">تقاطع</span></td>
+                  </tr>)}
+                </tbody>
+              </table>
+              {!tangentReady && <p className="cg-empty">ضابطهٔ f را وارد کنید تا جدول پر شود.</p>}
             </div>
-          </div>
 
-          <div className="calc-chip" dir="rtl">
-            <span><span dir="ltr">x₀</span><b dir="ltr">{faLtr(xA,2)}</b></span>
-            <span className="chip-em"><span dir="ltr">Δx</span><b dir="ltr">{faLtr(xB-xA,2)}</b></span>
-            <span>شیب قاطع<b dir="ltr">{faLtr(slope,3)}</b></span>
-            <span className="chip-pr"><span dir="ltr">f′(x₀)</span><b dir="ltr">{faLtr(df(xA),3)}</b></span>
-          </div>
-
-          <div className="calc-eq">
-            <span><small>خط قاطع:</small><b dir="ltr">y − {faLtr(f(xA),2)} = {faLtr(slope,3)}(x − {faLtr(xA,2)})</b></span>
-            <span><small>خط مماس:</small><b dir="ltr">y − {faLtr(f(xA),2)} = {faLtr(df(xA),3)}(x − {faLtr(xA,2)})</b></span>
-            <span><small>اختلاف شیب‌ها:</small><b dir="ltr">{faLtr(Math.abs(slope-df(xA)),3)}</b></span>
-          </div>
+            <div className="cg-eqs">
+              <span><small>نقطهٔ فعال</small><b dir="ltr">{`(${num(x0)}, ${num(fx0)})`}</b></span>
+              {tangentReady && <span><small>خط مماس</small><b dir="ltr">{`y − ${num(fx0)} = ${num(slope, 3)}(x − ${num(x0)})`}</b></span>}
+              {tangentReady && <span><small>شیب مماس f′(x₀)</small><b dir="ltr">{num(slope, 3)}</b></span>}
+            </div>
+          </aside>
         </div>
-      </div>
 
-      <MissionDone show={missionReady} title="کشف شد!">
-        وقتی <span dir="ltr">Δx → ۰</span> می‌شود، شیب خط قاطع (<span dir="ltr">{faLtr(slope,3)}</span>) به مشتق دقیق <span dir="ltr">{'f′('}{faLtr(xA,2)}{') = '}{faLtr(df(xA),3)}</span> میل می‌کند و خط قاطع بر خط مماس منطبق می‌شود.
-      </MissionDone>
-    </div>
-  </section>;
+        <MissionDone show={missionDone} title="تقاطع پیدا شد!">
+          <span dir="ltr">f(x) = g(x)</span> در <span dir="ltr">x = {hits.map(x => num(x)).join(' و ')}</span> رخ داد. در این نقطه‌ها مقدار هر دو تابع برابر است و Δy صفر می‌شود.
+        </MissionDone>
+      </div>
+    </section>
+  );
 }
+

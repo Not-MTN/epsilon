@@ -2,6 +2,13 @@
 import {useRef,useState} from 'react';
 import {Plus,Shuffle,Trash2,MousePointer2} from 'lucide-react';
 import {LabMission,LabModeToggle,MissionDone,fa} from './LabUI';
+import {isConnected,isCycleGraph,oddVertexCount,degreeSum} from '@/lib/labPhysics';
+
+const CHALLENGES=[
+  {id:0,title:'گراف ۵ رأسی با مجموع درجه ۱۰',goal:'پنج رأس بساز و یال‌ها را طوری وصل کن که مجموع درجه‌ها دقیقاً ۱۰ شود.'},
+  {id:1,title:'چرخه: همه درجه‌ها ۲',goal:'گرافی متصل بساز که همهٔ رأس‌هایش درجهٔ ۲ داشته باشند (یک حلقه).'},
+  {id:2,title:'پیش‌بینی: تعداد رأس‌های فرد',goal:'پیش از ساختن، پیش‌بینی کن: آیا می‌توان گرافی ساخت که دقیقاً ۳ رأس با درجهٔ فرد داشته باشد؟'},
+] as const;
 
 type Pt={x:number;y:number};
 const LABELS='ABCDEFGHIJKLMNOPQRSTUVWXYZ';
@@ -26,12 +33,16 @@ export default function GraphTheoryLab(controlled:{mission?:boolean;onMission?:(
   const [drag,G]=useState<number|null>(null);
   const movedRef=useRef(false);
   const [done,DONE]=useState(false);
+  const [ch,CH]=useState(0);
+  const [pred,PRED]=useState<null|'yes'|'no'>(null);
   const svgRef=useRef<SVGSVGElement>(null);
 
   const degree=vertices.map((_,i)=>edges.filter(e=>e[0]===i||e[1]===i).length);
   const sumDeg=degree.reduce((a,b)=>a+b,0);
   const oddIndices=degree.map((d,i)=>d%2?i:-1).filter(i=>i>=0);
   const oddCount=oddIndices.length;
+  const connectedNow=isConnected(vertices.length,edges);
+  const challengeOk=ch===0?(vertices.length===5&&degreeSum(degree)===10):ch===1?isCycleGraph(vertices.length,degree,connectedNow):(pred==='no'&&oddVertexCount(degree)%2===0);
 
   const toSvg=(ev:{clientX:number;clientY:number})=>{
     const svg=svgRef.current;
@@ -142,11 +153,24 @@ export default function GraphTheoryLab(controlled:{mission?:boolean;onMission?:(
   const SH=(_msg:string)=>{};
   return <section className="lab-module">
     {!controlledMode&&<div className="lab-topbar">
-      <LabModeToggle mission={mission} onChange={v=>{M(v);DONE(false)}}/>
+      <LabModeToggle mission={mission} labels={['چالش کشف','کارگاه آزاد']} onChange={v=>{M(v);DONE(false)}}/>
     </div>}
-    <LabMission mission={mission} title="ماموریت">
-      یال‌ها را تغییر دهید و کشف کنید چرا تعداد رأس‌های با درجهٔ فرد همیشه زوج است. با کلیک روی فضای خالی رأس بسازید و با دو کلیک پشت‌سرهم روی دو رأس، یال را وصل یا حذف کنید.
+    <LabMission mission={mission} title="چالش کشف">
+      با کلیک روی فضای خالی رأس بسازید و با انتخاب دو رأس پشت‌سرهم، یال بکشید یا حذف کنید. هر چالش را با ساختن گراف حل کنید.
     </LabMission>
+    {mission&&<div className="gt-challenges" role="tablist" aria-label="چالش‌ها">
+      {CHALLENGES.map(c=><button key={c.id} type="button" role="tab" aria-selected={ch===c.id} className={`gt-ch${ch===c.id?' active':''}`} onClick={()=>{CH(c.id);PRED(null);DONE(false);}}>
+        <span className="gt-ch-n">{fa(c.id+1)}</span><span>{c.title}</span>
+      </button>)}
+    </div>}
+    {mission&&<p className="gt-goal"><b>هدف:</b> {CHALLENGES[ch].goal}</p>}
+    {mission&&ch===2&&pred===null&&<div className="gt-pred" role="group" aria-label="پیش‌بینی">
+      <button type="button" onClick={()=>PRED('yes')}>بله، می‌شود</button>
+      <button type="button" onClick={()=>PRED('no')}>خیر، نمی‌شود</button>
+    </div>}
+    {mission&&ch===2&&pred!==null&&<p className={`gt-feedback ${pred==='no'?'ok':'bad'}`}>{pred==='no'
+      ?'درست! مجموع درجه‌ها همیشه زوج است، پس تعداد رأس‌های فرد نیز باید زوج باشد. گراف فعلی را بررسی کن.'
+      :'نه؛ به یال‌ها فکر کن: هر یال به دو رأس یک واحد درجه می‌دهد. گراف را بساز و ببین.'}</p>}
 
     <div className="lab-panel">
       <div className="gt-toolbar">
@@ -154,7 +178,7 @@ export default function GraphTheoryLab(controlled:{mission?:boolean;onMission?:(
         <button className="btn btn-mini" onClick={loadSample}><Shuffle size={13}/>گراف نمونه</button>
         <button className="btn btn-mini" onClick={shuffle}><Shuffle size={13}/>چیدمان تصادفی</button>
         <button className="btn btn-mini" onClick={clearAll}><Trash2 size={13}/>پاک‌سازی</button>
-        {mission&&<button className="btn btn-mini" onClick={checkOdd}><MousePointer2 size={13}/>بررسی کشف</button>}
+        {mission&&<button className="btn btn-mini" onClick={()=>{if(challengeOk)DONE(true);else checkOdd();}}><MousePointer2 size={13}/>بررسی چالش</button>}
         <div className="gt-legend" style={{marginInlineStart:'auto'}}>
           <span><i style={{background:'var(--blue)'}}/>درجهٔ زوج</span>
           <span><i style={{background:'var(--amber)'}}/>درجهٔ فرد</span>
@@ -250,7 +274,7 @@ export default function GraphTheoryLab(controlled:{mission?:boolean;onMission?:(
         <span className={`hs-odd${oddCount%2===1?' warn':''}`}>رأس‌های با درجهٔ فرد: {fa(oddCount)} {oddCount%2===0?'· زوج ✓':'· باید زوج باشد!'}</span>
       </div>
 
-      <MissionDone show={mission&&done&&oddCount%2===0&&edges.length>0} title="کشف شد!">
+      <MissionDone show={mission&&done&&challengeOk} title="چالش حل شد!">
         در این گراف <span dir="ltr">{fa(vertices.length)}</span> رأس و <span dir="ltr">{fa(edges.length)}</span> یال داریم؛ مجموع درجه‌ها <span dir="ltr">{fa(sumDeg)}</span> برابر <span dir="ltr">۲ × {fa(edges.length)}</span> است و تعداد رأس‌های فرد (<span dir="ltr">{fa(oddCount)}</span>) همیشه زوج است — چون هر یال دو سر دارد و سهم آن در مجموع درجه‌ها ۲ است.
       </MissionDone>
     </div>

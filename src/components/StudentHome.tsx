@@ -1,443 +1,335 @@
 'use client';
-import {useMemo, useState} from 'react';
+import {Suspense, useEffect, useMemo, useState} from 'react';
 import Link from 'next/link';
 import dynamic from 'next/dynamic';
+import {useRouter, useSearchParams, usePathname} from 'next/navigation';
 import {
-  ArrowLeft, ArrowRight, BookOpen, FlaskConical, Activity, GraduationCap, Flame,
-  CalendarCheck, CheckCircle2, Sparkles, Map as MapIcon, Play, Brain, Layers,
+  ArrowLeft, ArrowRight, BookOpen, FlaskConical, GraduationCap, Activity, Flame, Brain, Map as MapIcon,
+  Play, Layers, CheckCircle2, Target,
 } from 'lucide-react';
 import {chapters, connections, type Track} from '@/data/curriculum-graph';
 import {resolveChapter} from '@/lib/core';
 import {toPersianDigits} from '@/lib/persian';
 import {db} from '@/lib/db';
 import {useProgress} from '@/lib/progress';
-import {renderSafeMath} from '@/lib/math';
 import {
-  FAMILY_META, FILTERS, GRADE_NAME, bookNumber, chaptersFor, combinedTagsFor, familyOf, iconFor,
+  FAMILY_META, FAMILY_ORDER, GRADE_NAME, combinedTagsFor, familyOf, iconFor, type Family,
 } from '@/lib/curriculum-ui';
-import {useEffect} from 'react';
+import {labQueryForChapter} from '@/data/labCatalog';
 
 const KnowledgeMap = dynamic(() => import('./KnowledgeMap'), {ssr: false});
 
 const fa = (n: number | string) => toPersianDigits(n);
-const pctFmt = (v: number) => `${fa(Math.round(v))}٪`;
-
-const MOTIF_FORMULA: Record<string, string> = {
-  physics: 'v = v_0 + a t',
-  chemistry: '\\Delta H = \\sum \\Delta H_f',
-  math: 'f^{\\prime}(x) = \\lim_{h \\to 0} \\frac{f(x+h)-f(x)}{h}',
-  geometry: 'a^2 + b^2 = c^2',
-  discrete: '\\sum_{v} \\deg(v) = 2|E|',
-  biology: 'ATP \\rightarrow ADP + P_i',
-  geology: 'P = \\rho g h',
-};
+const pct = (v: number) => `${fa(Math.round(v))}٪`;
 
 type Chapter = (typeof chapters)[number];
+const GRADES: Array<10 | 11 | 12> = [10, 11, 12];
 
-/* ------------------------------------------------------------------ */
-/*  Small building blocks                                              */
-/* ------------------------------------------------------------------ */
-
-function ProgressRing({value, label, tone = 'var(--blue)', size = 86}: {value: number; label: string; tone?: string; size?: number}) {
-  const r = 46;
-  const circumference = 2 * Math.PI * r;
-  const clamped = Math.max(0, Math.min(1, value));
-  const pct = Math.round(clamped * 100);
-  return (
-    <div className="ep-ring" style={{'--ring-tone': tone, width: size, height: size} as React.CSSProperties}>
-      <svg viewBox="0 0 120 120" role="img" aria-label={label}>
-        <circle cx="60" cy="60" r={r} className="ep-ring-track" />
-        <circle
-          cx="60" cy="60" r={r}
-          className="ep-ring-fill"
-          strokeDasharray={`${circumference * clamped} ${circumference}`}
-        />
-      </svg>
-      <div className="ep-ring-label">
-        <b>{fa(pct)}٪</b>
-        <span>{label}</span>
-      </div>
-    </div>
-  );
-}
-
-type ModeDef = {
-  key: string; title: string; benefit: string; href: (id: string) => string;
-  Icon: typeof BookOpen; tint: string;
+/** Book names shown on the subject grid, per track. */
+const BOOK_TITLE: Record<Track, Partial<Record<Family, string>>> = {
+  math: {physics: 'فیزیک', math: 'حسابان و ریاضی', discrete: 'ریاضیات گسسته', chemistry: 'شیمی', geometry: 'هندسه'},
+  bio: {biology: 'زیست‌شناسی', chemistry: 'شیمی', physics: 'فیزیک', math: 'ریاضی', geology: 'زمین‌شناسی'},
 };
 
-const MODES: ModeDef[] = [
-  {key: 'lesson', title: 'درسنامه پویا', benefit: 'شهود گام‌به‌گام، از حدس تا رابطهٔ ریاضی', href: id => `/lesson?chapter=${encodeURIComponent(id)}`, Icon: BookOpen, tint: '#3B66F5'},
-  {key: 'lab', title: 'آزمایشگاه مجازی', benefit: 'شبیه‌سازی زنده برای دیدنِ قانون در عمل', href: id => `/lab?chapter=${encodeURIComponent(id)}`, Icon: FlaskConical, tint: '#10B981'},
-  {key: 'solver', title: 'تست و حل متحرک', benefit: 'حل چهارمرحله‌ای با کالبدشکافی گزینه‌ها', href: id => `/solver?chapter=${encodeURIComponent(id)}`, Icon: Activity, tint: '#F43F5E'},
-  {key: 'nahaei', title: 'امتحان نهایی (۶۰٪)', benefit: 'بارم‌بندی رسمی مصحح و بازخورد گام‌به‌گام', href: id => `/nahaei?chapter=${encodeURIComponent(id)}`, Icon: GraduationCap, tint: '#F97316'},
-];
+const OVERVIEW: Record<Family, string> = {
+  physics: 'در این فصل می‌فهمی این پدیده چرا رخ می‌دهد؛ ابتدا شهود فیزیکی را می‌سازی، سپس رابطه‌ها را با مثال‌های کوتاه می‌بینی.',
+  chemistry: 'در این فصل ساختار و واکنش‌های ماده را با زبان روزمره می‌فهمی و بعد قانون‌های کمی آن را در حل مسئله به کار می‌بری.',
+  math: 'در این فصل مفهوم را از نمودار و شهود شروع می‌کنی و به تعریف دقیق و قاعده‌های محاسباتی می‌رسی.',
+  geometry: 'در این فصل شکل‌ها را رسم و استدلال می‌کنی تا رابطه‌های طولی و تشابه را خودت کشف کنی.',
+  discrete: 'در این فصل ساختارهای شمارشی و گراف را مدل‌سازی می‌کنی و قاعده‌های اثبات‌پذیر را یاد می‌گیری.',
+  biology: 'در این فصل مکانیسم‌های زیستی را از سطح یاخته تا اندام دنبال می‌کنی و ارتباط آن‌ها را می‌بینی.',
+  geology: 'در این فصل فرایندهای زمین را در مقیاس زمانی و مکانی بررسی می‌کنی و کاربرد آن‌ها را می‌بینی.',
+};
+
+/** Share of a chapter that is studied: active = 20٪, studied = 45٪ (matches the rest of the app). */
+const masteryOf = (c: Chapter, activeId: string, studied: Set<string>) => (c.id === activeId ? 0.2 : studied.has(c.id) ? 0.45 : 0);
 
 /* ------------------------------------------------------------------ */
-/*  Hero + metrics                                                     */
+/*  Profile + URL state                                                */
 /* ------------------------------------------------------------------ */
-
-function HeroChapter({chapter, next}: {chapter: Chapter; next: Chapter}) {
-  const Icon = iconFor(chapter);
-  const meta = FAMILY_META[familyOf(chapter)];
-  const bookNum = bookNumber(chapter.subject);
-  const bookTitle = bookNum ? `${chapter.subject} · پایه ${GRADE_NAME[chapter.grade]}` : `پایه ${GRADE_NAME[chapter.grade]}`;
-  const steps = ['شهود', 'کاوش', 'رابطه', 'تمرین', 'جمع‌بندی'];
-  const currentStep = 1;
-
-  return (
-    <article className="ep-hero xl:col-span-7" aria-label="ادامه مسیر یادگیری">
-      <span className="ep-hero-motif" aria-hidden="true">
-        <span className="ep-hero-blob a" /><span className="ep-hero-blob b" /><span className="ep-hero-grid" />
-      </span>
-
-
-      <div className="ep-hero-inner">
-        <div className="ep-hero-top">
-          <span className="ep-hero-pill"><Play size={12} />ادامه مسیر یادگیری</span>
-          <span className="ep-hero-book"><Icon size={14} />{bookTitle}</span>
-        </div>
-
-        <div className="ep-hero-body">
-          <div className="ep-hero-copy">
-            <h1 className="ep-hero-title">{chapter.title}</h1>
-            <p className="ep-hero-sub">
-              گام {fa(currentStep + 1)} از {fa(steps.length)} · {steps[currentStep]} در «{chapter.title}»
-            </p>
-            <span
-              className="ep-hero-formula"
-              dir="ltr"
-              aria-hidden="true"
-              dangerouslySetInnerHTML={{__html: renderSafeMath(MOTIF_FORMULA[familyOf(chapter)] || MOTIF_FORMULA.math)}}
-            />
-          </div>
-          <span className="ep-hero-emblem" style={{'--c': meta.color} as React.CSSProperties}><Icon size={26} strokeWidth={2} /></span>
-        </div>
-
-        <div className="ep-hero-progress">
-          <div className="ep-hero-progress-head">
-            <span>پیشرفت این فصل</span>
-            <b>{fa(20)}٪</b>
-          </div>
-          <div className="ep-hero-track" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={20} aria-label="پیشرفت فصل فعال">
-            <i style={{width: '20%'}} />
-          </div>
-          <div className="ep-hero-steps" aria-hidden="true">
-            {steps.map((s, i) => (
-              <span key={s} className={i < currentStep ? 'done' : i === currentStep ? 'now' : ''}>{s}</span>
-            ))}
-          </div>
-        </div>
-
-        <div className="ep-hero-actions">
-          <Link className="ep-hero-cta" href={`/lesson?chapter=${encodeURIComponent(chapter.id)}`}>
-            ادامه یادگیری <ArrowLeft size={16} />
-          </Link>
-          <Link className="ep-hero-secondary" href={`/lab?chapter=${encodeURIComponent(chapter.id)}`}>
-            <FlaskConical size={15} />کارگاه تعاملی
-          </Link>
-        </div>
-
-        <div className="ep-hero-next">
-          <Layers size={13} />
-          <span>فصل بعدی: <b>{next.title}</b> · {next.subject}</span>
-        </div>
-      </div>
-    </article>
-  );
-}
-
-function TodayCard({done, goal, streak}: {done: number; goal: number; streak: number}) {
-  const ratio = goal > 0 ? done / goal : 0;
-  const remaining = Math.max(0, goal - done);
-  const status = done >= goal
-    ? 'هدف امروز کامل شد! همین روند را نگه دار.'
-    : done > 0
-      ? `${fa(remaining)} اقدام دیگر تا بستن هدف امروز`
-      : 'با یک درس کوتاه یا مرور، امروز را شروع کن';
-  return (
-    <article className="ep-card ep-card-interactive ep-metric">
-      <div className="ep-metric-head">
-        <span className="ep-icon-badge" style={{'--tint': '#F59E0B'} as React.CSSProperties}><Flame size={16} /></span>
-        <div>
-          <h3>هدف امروز</h3>
-          <small>تداوم مطالعه</small>
-        </div>
-      </div>
-      <div className="ep-metric-body">
-        <ProgressRing value={ratio} label="از هدف روز" tone="#F59E0B" />
-        <div className="ep-metric-stats">
-          <div className="ep-stat"><b>{fa(streak)}</b><span>روز پیاپی</span></div>
-          <div className="ep-stat"><b>{fa(done)}</b><span>اقدام امروز</span></div>
-        </div>
-      </div>
-      <p className="ep-metric-status"><CalendarCheck size={13} />{status}</p>
-    </article>
-  );
-}
-
-function ReviewCard({due, reviewedShare}: {due: number; reviewedShare: number}) {
-  const allDone = due === 0;
-  return (
-    <article className="ep-card ep-card-interactive ep-metric">
-      <div className="ep-metric-head">
-        <span className="ep-icon-badge" style={{'--tint': '#0D9488'} as React.CSSProperties}><Brain size={16} /></span>
-        <div>
-          <h3>مرور فعال حافظه</h3>
-          <small>کارت‌های سررسید امروز</small>
-        </div>
-      </div>
-      <div className="ep-metric-body">
-        <ProgressRing value={allDone ? 1 : Math.max(0.04, reviewedShare * 0.35)} label="نرخ مرور" tone="#0D9488" />
-        <div className="ep-metric-stats">
-          <div className="ep-stat"><b>{fa(due)}</b><span>{allDone ? 'همه مرور شد' : 'کارت امروز'}</span></div>
-        </div>
-      </div>
-      {allDone
-        ? <p className="ep-metric-status ok"><CheckCircle2 size={13} />همه کارت‌ها مرور شدند ✓</p>
-        : <Link className="ep-btn-secondary ep-metric-cta" href="/speed?tab=vault">
-            شروع مرور <ArrowLeft size={14} />
-          </Link>}
-    </article>
-  );
-}
-
-/* ------------------------------------------------------------------ */
-/*  Chapter progression cards                                          */
-/* ------------------------------------------------------------------ */
-
-function ChapterCard({chapter, active, studied, connections}: {chapter: Chapter; active: boolean; studied: boolean; connections: ReadonlyArray<{from: string; to: string}>}) {
-  const Icon = iconFor(chapter);
-  const meta = FAMILY_META[familyOf(chapter)];
-  const tags = combinedTagsFor(chapter.title, connections);
-  const value = active ? 0.2 : studied ? 0.45 : 0;
-  const r = 17;
-  const circumference = 2 * Math.PI * r;
-  return (
-    <article className={`ep-chapter ep-card${active ? ' is-active' : ''}`} style={{'--c': meta.color} as React.CSSProperties}>
-      <div className="ep-chapter-top">
-        <span className="ep-chapter-emblem"><Icon size={22} strokeWidth={2} /></span>
-        <span className="ep-chapter-ring" title={`تسلط ${pctFmt(value * 100)}`}>
-          <svg viewBox="0 0 44 44" aria-hidden="true">
-            <circle cx="22" cy="22" r={r} className="ep-chapter-ring-track" />
-            <circle cx="22" cy="22" r={r} className="ep-chapter-ring-fill" strokeDasharray={`${circumference * value} ${circumference}`} />
-          </svg>
-          <b>{fa(Math.round(value * 100))}٪</b>
-        </span>
-      </div>
-      <div className="ep-chapter-body">
-        <span className="ep-chapter-book">{chapter.subject} · پایه {GRADE_NAME[chapter.grade]}</span>
-        <h3>{chapter.title}</h3>
-        <div className="ep-chapter-tags">
-          {active && <span className="ep-tag ep-tag-active">فصل فعال</span>}
-          {studied && !active && <span className="ep-tag ep-tag-done">مرور شده</span>}
-          {tags.slice(0, 1).map(t => <span key={t} className="ep-tag ep-tag-combo">ترکیبی: {t}</span>)}
-        </div>
-      </div>
-      <div className="ep-chapter-actions">
-        <Link className="ep-btn-primary ep-chapter-btn" href={`/lesson?chapter=${encodeURIComponent(chapter.id)}`}>
-          <BookOpen size={14} />درسنامه
-        </Link>
-        <Link className="ep-btn-secondary ep-chapter-btn" href={`/lab?chapter=${encodeURIComponent(chapter.id)}`}>
-          <FlaskConical size={14} />آزمایشگاه
-        </Link>
-      </div>
-    </article>
-  );
-}
-
-/* ------------------------------------------------------------------ */
-/*  Dashboard (Mode 1)                                                 */
-/* ------------------------------------------------------------------ */
-
-function Dashboard({onOpenMap}: {onOpenMap: () => void}) {
+function useProfileState() {
   const [track, setTrack] = useState<Track>('math');
   const [grade, setGrade] = useState<10 | 11 | 12>(10);
   const [activeId, setActiveId] = useState('');
-  const [profileReady, setProfileReady] = useState(false);
-  const [filter, setFilter] = useState('all');
-  const {progress} = useProgress();
-
+  const [ready, setReady] = useState(false);
   useEffect(() => {
     db.profiles.toCollection().first().then(p => {
       if (p) {
         if (p.track) setTrack(p.track);
         if (p.grade) setGrade(p.grade);
-        const urlCh = new URLSearchParams(window.location.search).get('chapter');
-        const requested = urlCh || p.active || p.lastVisitedChapterId || '';
-        const id = resolveChapter(requested, p.track || 'math', chapters);
-        setActiveId(id);
+        const requested = p.active || p.lastVisitedChapterId || '';
+        setActiveId(resolveChapter(requested, p.track || 'math', chapters));
       }
-      setProfileReady(true);
-    }).catch(() => setProfileReady(true));
+      setReady(true);
+    }).catch(() => setReady(true));
   }, []);
+  return {track, grade, activeId, ready};
+}
 
-  const active = useMemo(
-    () => chapters.find(c => c.id === activeId) || chapters.find(c => c.track === track && c.grade === grade) || chapters[0],
-    [activeId, track, grade],
-  );
-
-  const gradeList = useMemo(() => chaptersFor(track, grade), [track, grade]);
-  const ordered = useMemo(() => {
-    const idx = gradeList.findIndex(c => c.id === active?.id);
-    return idx > 0 ? [...gradeList.slice(idx), ...gradeList.slice(0, idx)] : gradeList;
-  }, [gradeList, active]);
-  const filtered = useMemo(() => {
-    const def = FILTERS[track].find(f => f.key === filter);
-    const fams = def?.families ?? null;
-    return ordered.filter(c => !fams || fams.includes(familyOf(c)));
-  }, [ordered, filter, track]);
-  const nextChapter = ordered[1] || active;
-  const studiedSet = useMemo(() => new Set(progress.studiedChapters), [progress.studiedChapters]);
-  const activeChapter = active;
-
-  if (!profileReady || !activeChapter) {
-    return (
-      <div className="ep-home">
-        <div className="ep-hero-skeleton ep-card" aria-hidden="true" />
-      </div>
-    );
-  }
-
-  const todayActions = progress.todaySessions + progress.todayReviews;
-  const dailyGoal = 3;
-
-  return (
-    <div className="ep-home">
-      <div className="ep-home-head">
-        <div>
-          <h2 className="ep-home-title">پیشخوان یادگیری</h2>
-          <p className="ep-home-sub">مسیر امروزت را از همین‌جا ادامه بده؛ پیشرفت روی همین دستگاه ذخیره می‌شود.</p>
-        </div>
-        <span className="ep-home-badge"><Sparkles size={13} />پایه {GRADE_NAME[grade]} · مسیر {track === 'math' ? 'ریاضی و فیزیک' : 'علوم تجربی'}</span>
-      </div>
-
-      {/* Row 1: hero + metrics */}
-      <section className="ep-row ep-row-top" aria-label="مسیر یادگیری و شاخص‌های زنده">
-        <HeroChapter chapter={activeChapter} next={nextChapter} />
-        <div className="ep-metrics xl:col-span-5">
-          <TodayCard done={todayActions} goal={dailyGoal} streak={progress.streak} />
-          <ReviewCard due={progress.dueReviews} reviewedShare={progress.reviewedShare} />
-        </div>
-      </section>
-
-      {/* Row 2: quick launch modes */}
-      <section className="ep-modes" aria-label="حالت‌های مطالعه">
-        {MODES.map(m => (
-          <Link key={m.key} className="ep-mode ep-card ep-card-interactive" href={m.href(activeChapter.id)}>
-            <span className="ep-icon-badge" style={{'--tint': m.tint} as React.CSSProperties}><m.Icon size={18} /></span>
-            <span className="ep-mode-copy">
-              <strong>{m.title}</strong>
-              <small>{m.benefit}</small>
-            </span>
-            <ArrowLeft size={16} className="ep-mode-arrow" />
-          </Link>
-        ))}
-      </section>
-
-      {/* Row 3: guided grade roadmap */}
-      <section className="ep-roadmap" aria-label="نقشه راه پایه">
-        <div className="ep-roadmap-head">
-          <div>
-            <h2>نقشه راه پایه {GRADE_NAME[grade]}</h2>
-            <p>{fa(gradeList.length)} فصل در {track === 'math' ? 'رشتهٔ ریاضی و فیزیک' : 'رشتهٔ علوم تجربی'} · فصل فعال: {activeChapter.title}</p>
-          </div>
-          <button type="button" className="ep-btn-secondary ep-map-cta" onClick={onOpenMap}>
-            <MapIcon size={15} />نمای کامل نقشه سه‌ساله <span aria-hidden="true">↗</span>
-          </button>
-        </div>
-
-        <div className="ep-filters" role="tablist" aria-label="فیلتر درس‌ها">
-          {FILTERS[track].map(f => (
-            <button
-              key={f.key}
-              role="tab"
-              type="button"
-              aria-selected={filter === f.key}
-              className={`ep-filter-btn${filter === f.key ? ' is-active' : ''}`}
-              onClick={() => setFilter(f.key)}
-            >
-              {f.label}
-            </button>
-          ))}
-        </div>
-
-        <div className="ep-chapter-grid">
-          {filtered.map(c => (
-            <ChapterCard
-              key={c.id}
-              chapter={c}
-              active={c.id === activeChapter.id}
-              studied={studiedSet.has(c.id)}
-              connections={connections}
-            />
-          ))}
-        </div>
-        {filtered.length === 0 && (
-          <p className="ep-empty">در این درس برای پایه {GRADE_NAME[grade]} فصلی ثبت نشده است.</p>
-        )}
-      </section>
-    </div>
-  );
+function useHomeRoute() {
+  const params = useSearchParams();
+  const router = useRouter();
+  const pathname = usePathname();
+  const go = (patch: Record<string, string | null>) => {
+    const next = new URLSearchParams(params.toString());
+    Object.entries(patch).forEach(([k, v]) => { if (v === null || v === '') next.delete(k); else next.set(k, v); });
+    const qs = next.toString();
+    router.push(qs ? `${pathname}?${qs}` : pathname, {scroll: false});
+  };
+  return {params, go};
 }
 
 /* ------------------------------------------------------------------ */
-/*  Home (mode switcher + 3-year map)                                  */
+/*  Momentum strip                                                     */
 /* ------------------------------------------------------------------ */
-
-export default function StudentHome() {
-  const [mode, setMode] = useState<'home' | 'map'>('home');
-  const mapDefaults = useMemo(() => undefined, []);
-  const tabSwitch = (
-    <div className="ep-mode-switch" role="tablist" aria-label="نمای صفحه اصلی">
-      <button
-        type="button"
-        role="tab"
-        aria-selected={mode === 'home'}
-        className={mode === 'home' ? 'is-active' : ''}
-        onClick={() => setMode('home')}
-      >
-        پیشخوان یادگیری
-      </button>
-      <button
-        type="button"
-        role="tab"
-        aria-selected={mode === 'map'}
-        className={mode === 'map' ? 'is-active' : ''}
-        onClick={() => setMode('map')}
-      >
-        نقشه کامل سه‌ساله
-      </button>
+function ContinueCard({chapter, onOpenHub}: {chapter: Chapter; onOpenHub: () => void}) {
+  const Icon = iconFor(chapter);
+  const family = familyOf(chapter);
+  const meta = FAMILY_META[family];
+  return <article className="sh-continue" style={{'--c': meta.color} as React.CSSProperties} aria-label="ادامه آخرین مطالعه">
+    <div className="sh-continue-top">
+      <span className="sh-continue-kicker"><Play size={12} />ادامه آخرین مطالعه</span>
+      <span className="sh-continue-book"><Icon size={14} />{chapter.subject} · پایه {GRADE_NAME[chapter.grade]}</span>
     </div>
-  );
+    <h2 className="sh-continue-title">{chapter.title}</h2>
+    <div className="sh-progress">
+      <div className="sh-progress-head"><span>پیشرفت این فصل</span><b>{pct(20)}</b></div>
+      <div className="sh-track" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={20} aria-label="پیشرفت فصل فعال"><i style={{width: '20%'}} /></div>
+    </div>
+    <div className="sh-continue-actions">
+      <Link className="sh-cta" href={`/lesson?chapter=${encodeURIComponent(chapter.id)}`}>ادامه یادگیری <ArrowLeft size={16} /></Link>
+      <button type="button" className="sh-link" onClick={onOpenHub}>سرفصل‌های این درس<ArrowLeft size={14} /></button>
+    </div>
+  </article>;
+}
 
-  if (mode === 'map') {
-    return (
-      <div className="ep-home-wrap is-map-mode">
-        <div className="ep-map-panel" aria-label="نقشه کامل سه‌ساله">
-          <KnowledgeMap defaults={mapDefaults} />
-          <div className="ep-map-floating">
-            <button type="button" className="ep-btn-secondary ep-back-btn" onClick={() => setMode('home')}>
-              <ArrowRight size={14} />بازگشت به پیشخوان
-            </button>
-            <div className="ep-mode-switch" role="tablist" aria-label="نمای صفحه اصلی">
-              <button type="button" role="tab" aria-selected={false} onClick={() => setMode('home')}>
-                پیشخوان یادگیری
-              </button>
-              <button type="button" role="tab" aria-selected onClick={() => setMode('map')} className="is-active">
-                نقشه کامل سه‌ساله
-              </button>
-            </div>
+function MetricCard({icon, tint, title, value, sub, href, children}: {icon: React.ReactNode; tint: string; title: string; value: string; sub: string; href?: string; children?: React.ReactNode}) {
+  const body = <>
+    <div className="sh-metric-head">
+      <span className="ep-icon-badge" style={{'--tint': tint} as React.CSSProperties}>{icon}</span>
+      <div><h3>{title}</h3><small>{sub}</small></div>
+    </div>
+    <b className="sh-metric-val">{value}</b>
+    {children}
+  </>;
+  return href
+    ? <Link href={href} className="sh-metric ep-card ep-card-interactive">{body}</Link>
+    : <article className="sh-metric ep-card">{body}</article>;
+}
+
+function MomentumStrip({activeChapter, studied, streak, todayDone, due, trackMastery, onOpenHub}: {
+  activeChapter: Chapter; studied: Set<string>; streak: number; todayDone: number; due: number; trackMastery: number; onOpenHub: () => void;
+}) {
+  return <section className="sh-momentum" aria-label="ادامه مطالعه و شاخص‌ها">
+    <ContinueCard chapter={activeChapter} onOpenHub={onOpenHub} />
+    <div className="sh-metrics">
+      <MetricCard icon={<Flame size={16} />} tint="#F59E0B" title="تداوم مطالعه" sub={`${fa(todayDone)} اقدام امروز`} value={`${fa(streak)} روز پیاپی`} />
+      <MetricCard icon={<Brain size={16} />} tint="#0D9488" title="مرور فعال حافظه" sub={due === 0 ? 'همه مرور شد' : 'کارت سررسید امروز'}
+        value={due === 0 ? 'کامل ✓' : `${fa(due)} کارت`} href="/speed?tab=vault" />
+      <MetricCard icon={<Target size={16} />} tint="#2554EB" title="تسلط کل مسیر" sub={`${fa(studied.size)} فصل مطالعه‌شده`} value={pct(trackMastery * 100)}>
+        <div className="sh-track thin" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(trackMastery * 100)} aria-label="تسلط کل مسیر"><i style={{width: `${Math.round(trackMastery * 100)}%`}} /></div>
+      </MetricCard>
+    </div>
+  </section>;
+}
+
+/* ------------------------------------------------------------------ */
+/*  Subject book grid (zero charts)                                    */
+/* ------------------------------------------------------------------ */
+function SubjectGrid({track, activeId, studied, onOpen}: {track: Track; activeId: string; studied: Set<string>; onOpen: (family: Family) => void}) {
+  const books = FAMILY_ORDER[track].filter(f => BOOK_TITLE[track][f]);
+  return <section className="sh-books" aria-label="درس‌ها">
+    <h2 className="sh-section-title">درس‌های پایه‌های {track === 'math' ? 'ریاضی و فیزیک' : 'علوم تجربی'}</h2>
+    <div className="sh-book-grid">
+      {books.map(f => {
+        const list = chapters.filter(c => c.track === track && familyOf(c) === f);
+        const mastery = list.length ? list.reduce((n, c) => n + masteryOf(c, activeId, studied), 0) / list.length : 0;
+        const meta = FAMILY_META[f];
+        const Icon = meta.Icon;
+        return <button key={f} type="button" className="sh-book ep-card ep-card-interactive" onClick={() => onOpen(f)} style={{'--c': meta.color} as React.CSSProperties}>
+          <span className="sh-book-ic"><Icon size={22} strokeWidth={2} /></span>
+          <strong className="sh-book-title">{BOOK_TITLE[track][f]}</strong>
+          <small className="sh-book-count">{fa(list.length)} فصل در {fa(GRADES.filter(g => list.some(c => c.grade === g)).length)} پایه</small>
+          <span className="sh-bar" aria-label={`تسلط ${pct(mastery * 100)}`}><i style={{width: `${Math.round(mastery * 100)}%`}} /></span>
+          <span className="sh-book-foot"><b>{pct(mastery * 100)}</b><span className="sh-cta-sm">ورود به درس <ArrowLeft size={14} /></span></span>
+        </button>;
+      })}
+    </div>
+  </section>;
+}
+
+/* ------------------------------------------------------------------ */
+/*  Chapter study hub                                                  */
+/* ------------------------------------------------------------------ */
+function ChapterHub({track, family, grade: gradeParam, chapterParam, activeId, studied, profileGrade, go}: {
+  track: Track; family: Family; grade: number | null; chapterParam: string | null; activeId: string; studied: Set<string>; profileGrade: 10 | 11 | 12;
+  go: (patch: Record<string, string | null>) => void;
+}) {
+  const bookTitle = BOOK_TITLE[track][family] || FAMILY_META[family].label;
+  const available = GRADES.filter(g => chapters.some(c => c.track === track && c.grade === g && familyOf(c) === family));
+  const grade = (gradeParam && available.includes(gradeParam as 10 | 11 | 12) ? gradeParam : available.includes(profileGrade) ? profileGrade : available[0]) as 10 | 11 | 12;
+  const list = chapters.filter(c => c.track === track && c.grade === grade && familyOf(c) === family);
+  const selected = list.find(c => c.id === chapterParam) || list.find(c => c.id === activeId) || list[0];
+  const meta = FAMILY_META[family];
+
+  if (!selected) {
+    return <p className="sh-empty">برای این درس فصلی ثبت نشده است.</p>;
+  }
+  const value = masteryOf(selected, activeId, studied);
+  const isStudied = studied.has(selected.id);
+  const overview = OVERVIEW[family];
+  const tags = combinedTagsFor(selected.title, connections);
+  const SelIcon = iconFor(selected);
+  const labQ = labQueryForChapter(selected) || (family === 'geology' ? '' : `subject=${family}`);
+
+  return <section className="sh-hub" aria-label={`سرفصل‌های ${bookTitle}`}>
+    <nav className="sh-crumbs" aria-label="مسیر">
+      <button type="button" onClick={() => go({book: null, grade: null, chapter: null})}>پیشخوان و درس‌ها</button>
+      <span aria-hidden="true">›</span>
+      <span aria-current="page">{bookTitle} {GRADE_NAME[grade]}</span>
+    </nav>
+
+    <div className="sh-hub-top">
+      <div className="sh-grade-tabs" role="tablist" aria-label="پایه">
+        {available.map(g => <button key={g} type="button" role="tab" aria-selected={g === grade} className={g === grade ? 'active' : ''} onClick={() => go({grade: String(g), chapter: null})}>پایه {GRADE_NAME[g]}</button>)}
+      </div>
+      <button type="button" className="ep-btn-secondary sh-back" onClick={() => go({book: null, grade: null, chapter: null})}><ArrowRight size={14} />بازگشت به درس‌ها</button>
+    </div>
+
+    <div className="sh-hub-grid">
+      {/* right column: chapter list */}
+      <aside className="sh-chapters lg-col" aria-label="فصل‌ها">
+        {list.map(c => {
+          const ChIcon = iconFor(c);
+          const active = c.id === selected.id;
+          const m = masteryOf(c, activeId, studied);
+          const sub = combinedTagsFor(c.title, connections)[0];
+          return <button key={c.id} type="button" className={`sh-ch${active ? ' is-active' : ''}`} aria-current={active ? 'true' : undefined}
+            onClick={() => go({chapter: c.id})} style={{'--c': meta.color} as React.CSSProperties}>
+            <span className="sh-ch-ic"><ChIcon size={17} /></span>
+            <span className="sh-ch-copy">
+              <span className="sh-ch-grade">پایه {GRADE_NAME[c.grade]}</span>
+              <strong>{c.title}</strong>
+              <small>{sub ? `ترکیبی با ${sub}` : bookTitle}</small>
+            </span>
+            <b className="sh-ch-pct">{pct(m * 100)}</b>
+          </button>;
+        })}
+      </aside>
+
+      {/* left column: roadmap */}
+      <article className="sh-roadmap lg-col-main" aria-label="نقشهٔ مطالعهٔ فصل">
+        <div className="sh-road-head">
+          <span className="sh-road-ic"><SelIcon size={22} /></span>
+          <div>
+            <span className="sh-road-kicker">فصل انتخاب‌شده</span>
+            <h2>{selected.title}</h2>
           </div>
         </div>
-      </div>
-    );
-  }
+        <p className="sh-overview">{overview}</p>
 
-  return (
-    <div className="ep-home-wrap">
-      {tabSwitch}
-      <Dashboard onOpenMap={() => setMode('map')} />
+        <div className="sh-meta-strip">
+          <span><small>زمان پیشنهادی</small><b>{fa(40)} دقیقه</b></span>
+          <span><small>گام‌های مطالعه</small><b>{fa(4)} گام</b></span>
+          <span><small>امتحان نهایی</small><b>{selected.nahaei}</b></span>
+          <span><small>تسلط فعلی</small><b>{pct(value * 100)}</b></span>
+          {tags.length > 0 && <span><small>ترکیبی با</small><b>{tags[0]}</b></span>}
+        </div>
+
+        <ol className="sh-steps">
+          <li className={isStudied ? 'done' : 'now'}>
+            <Link href={`/lesson?chapter=${encodeURIComponent(selected.id)}`}>
+              <span className="sh-step-n">{isStudied ? <CheckCircle2 size={15} /> : fa(1)}</span>
+              <span className="sh-step-copy"><strong>درسنامهٔ مفهومی</strong><small>شهود، فرمول کلیدی و حدس مفهومی</small></span>
+              <ArrowLeft size={15} />
+            </Link>
+          </li>
+          <li>
+            <Link href={`/textbook?chapter=${encodeURIComponent(selected.id)}`}>
+              <span className="sh-step-n"><BookOpen size={15} /></span>
+              <span className="sh-step-copy"><strong>کتاب درسی و تله‌های خط‌به‌خط</strong><small>متن کتاب با هشدار دام‌های رایج</small></span>
+              <ArrowLeft size={15} />
+            </Link>
+          </li>
+          <li>
+            <Link href={`/lab?${labQ}`}>
+              <span className="sh-step-n"><FlaskConical size={15} /></span>
+              <span className="sh-step-copy"><strong>آزمایشگاه تعاملی فصل</strong><small>{labQ ? 'آزمایش مرتبط با این مبحث' : 'آزمایشگاه این درس'}</small></span>
+              <ArrowLeft size={15} />
+            </Link>
+          </li>
+          <li>
+            <Link href={`/solver?chapter=${encodeURIComponent(selected.id)}`}>
+              <span className="sh-step-n"><Activity size={15} /></span>
+              <span className="sh-step-copy"><strong>تست کنکور و امتحان نهایی</strong><small>حل متحرک تست و بارم‌بندی رسمی</small></span>
+              <ArrowLeft size={15} />
+            </Link>
+            <Link className="sh-quick" href={`/nahaei?chapter=${encodeURIComponent(selected.id)}`}><GraduationCap size={13} />امتحان نهایی این فصل</Link>
+          </li>
+        </ol>
+
+        <Link className="sh-cta sh-cta-wide" href={`/lesson?chapter=${encodeURIComponent(selected.id)}`}>
+          {isStudied ? 'ادامه از گام فعلی' : 'شروع گام ۱: درسنامهٔ مفهومی'} <ArrowLeft size={16} />
+        </Link>
+      </article>
     </div>
-  );
+  </section>;
+}
+
+/* ------------------------------------------------------------------ */
+/*  Home                                                               */
+/* ------------------------------------------------------------------ */
+function Home() {
+  const {params, go} = useHomeRoute();
+  const {track, grade, activeId: profileActive, ready} = useProfileState();
+  const {progress} = useProgress();
+
+  const requestedChapter = params.get('chapter');
+  const activeId = requestedChapter && chapters.some(c => c.id === requestedChapter && c.track === track)
+    ? requestedChapter
+    : (profileActive || chapters.find(c => c.track === track && c.grade === grade)?.id || '');
+  const activeChapter = chapters.find(c => c.id === activeId) || chapters[0];
+  const studied = useMemo(() => new Set(progress.studiedChapters), [progress.studiedChapters]);
+  const trackChapters = chapters.filter(c => c.track === track);
+  const trackMastery = trackChapters.length ? trackChapters.reduce((n, c) => n + masteryOf(c, activeId, studied), 0) / trackChapters.length : 0;
+
+  const view = params.get('view');
+  const book = params.get('book') as Family | null;
+
+  const gradeLabel = track === 'math' ? 'ریاضی و فیزیک' : 'علوم تجربی';
+  const headerPill = `پایه ${GRADE_NAME[grade]} • ${gradeLabel}`;
+
+  if (!ready) return <div className="sh-skeleton ep-card" aria-hidden="true" />;
+
+  return <div className="sh-home">
+    <header className="sh-head">
+      <div>
+        <h1 className="sh-title">امروز کدام درس را می‌خوانیم؟</h1>
+        <span className="sh-pill"><Layers size={13} />{headerPill}</span>
+      </div>
+      <button type="button" className="ep-btn-secondary sh-map-toggle" onClick={() => go({view: view === 'map' ? null : 'map', book: null, grade: null, chapter: null})}>
+        <MapIcon size={15} />{view === 'map' ? 'بازگشت به درس‌ها' : 'نقشه کامل سه‌ساله'} <span aria-hidden="true">↗</span>
+      </button>
+    </header>
+
+    {view === 'map'
+      ? <section className="sh-map-panel" aria-label="نقشه کامل سه‌ساله">
+          <KnowledgeMap defaults={undefined} />
+        </section>
+      : book && (FAMILY_ORDER[track] as Family[]).includes(book)
+        ? <ChapterHub track={track} family={book} grade={Number(params.get('grade')) || null} chapterParam={requestedChapter} activeId={activeId}
+            studied={studied} profileGrade={grade} go={go} />
+        : <>
+            <MomentumStrip activeChapter={activeChapter} studied={studied} streak={progress.streak}
+              todayDone={progress.todaySessions + progress.todayReviews} due={progress.dueReviews} trackMastery={trackMastery}
+              onOpenHub={() => go({book: familyOf(activeChapter), grade: String(activeChapter.grade), chapter: activeChapter.id})} />
+            <SubjectGrid track={track} activeId={activeId} studied={studied} onOpen={f => go({book: f, grade: null, chapter: null})} />
+          </>}
+  </div>;
+}
+
+export default function StudentHome() {
+  return <Suspense fallback={<div className="sh-skeleton ep-card" aria-hidden="true" />}>
+    <Home />
+  </Suspense>;
 }
