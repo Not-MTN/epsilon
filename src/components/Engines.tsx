@@ -152,7 +152,7 @@ export function LessonPage() {
               <p>در گام شهود، فقط مفهوم را بخوان و حدس بزن. آزمایش تعاملی این فصل از گام «کاوش» به بعد نمایش داده می‌شود؛ اگر زودتر می‌خواهی، همین حالا باز کن.</p>
               <button type="button" className="ep-btn-secondary" onClick={() => setLabOpen(true)}><FlaskConical size={15} />باز کردن آزمایش تعاملی این فصل</button>
             </div>
-          : <EmbeddedLab embedded initial={data.embeddedLab || 'physics'} />}
+          : <EmbeddedLab lab={data.embeddedLab || 'incline'} />}
         <div className="lsn-card lsn-steps-card">
           <span className="lsn-eyebrow is-mint"><Flag size={12} />گام‌های حل · مسیر پیشنهادی</span>
           <div className="lsn-steps-list">

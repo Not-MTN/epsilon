@@ -38,4 +38,61 @@ assert.equal(labP.inclineStop(30,0.2,6).staysPut,false);
 assert.equal(labP.isCycleGraph(4,[2,2,2,2],labP.isConnected(4,[[0,1],[1,2],[2,3],[3,0]])),true);
 assert.equal(labP.isCycleGraph(4,[2,2,2,2],labP.isConnected(4,[[0,1],[0,1],[2,3],[2,3]])),false);
 assert.equal(labP.oddVertexCount([1,2,3,2])%2,0);
+
+const M=await loadTs('../src/lib/labModels.ts');
+const close=(a,b,eps,msg)=>assert.ok(Math.abs(a-b)<=eps,`${msg||''} expected ${b}, got ${a}`);
+// --- incline free mode: static hold, down-slope and up-slope acceleration signs
+{const run=M.simulateIncline(20,0.5,0);assert.equal(run.holdable,true);assert.equal(run.stop,'held');assert.equal(run.tEnd<=0.011,true);close(run.samples[run.samples.length-1].x,0,1e-9);}
+{const th=30,mu=0.2;const run=M.simulateIncline(th,mu,0,{tMax:0.5});assert.equal(run.holdable,false);const s=Math.sin(th*Math.PI/180),c=Math.cos(th*Math.PI/180);const aDown=-9.8*(s-mu*c);close(run.aDown,aDown,1e-9);const last=run.samples[run.samples.length-1];close(last.v,aDown*last.t,0.05,'down-slope v');assert.equal(last.x<0,true,'slides down (negative x)');}
+{const th=30,mu=0.2;const run=M.simulateIncline(th,mu,5,{tMax:0.2});close(run.aUp,-9.8*(Math.sin(th*Math.PI/180)+mu*Math.cos(th*Math.PI/180)),1e-9);const s0=run.samples[1];close(s0.a,run.aUp,1e-9,'up-slope acceleration');}
+{const run=M.simulateIncline(20,0.5,6,{tMax:8});assert.equal(run.stop,'held');assert.equal(run.samples[run.samples.length-1].x>0,true,'holds above launch point');}
+{const run=M.simulateIncline(30,0.1,6,{tMax:20,limit:36});assert.equal(run.stop,'bottom','non-holdable block returns below launch point');}
+// --- spring: period, energy conservation K+U=E for undamped motion
+close(M.springPeriod(1,4),Math.PI,1e-9,'period');close(M.springPeriod(4,1),4*Math.PI,1e-9,'period2');
+for(const t of [0,0.3,0.9,1.7,2.4]){const st=M.springState(0.1,0.5,20,t);close(st.K+st.U,st.E,1e-9,'energy');}
+// --- ideal gas: PV = nRT, process constraints
+{const s={n:1,T:300,V:24.9,P:M.gasPressureKPa(1,300,24.9)};close(s.P,100.2,0.5,'P');
+ const iso=M.changeVolume(s,s.V/2,'isothermal');close(iso.P,2*s.P,1e-6,'isothermal P doubles');close(iso.T,300,1e-9);
+ const isb=M.changeVolume(s,s.V/2,'isobaric');close(isb.P,s.P,1e-9);close(isb.T,150,1e-6,'isobaric T halves');
+ const isc=M.changeTemp(s,600,'isochoric');close(isc.P,2*s.P,1e-6,'isochoric P doubles');close(isc.V,s.V,1e-9);
+ close(M.changeVolume(s,12,'isochoric').V,s.V,1e-9,'isochoric locks V');
+ for(const st of [iso,isb,isc]) close(st.P*st.V,st.n*8.314*st.T,1e-6,'PV=nRT');
+ close(M.gasWork('isochoric',s,12),0,1e-9);
+ assert.equal(M.gasWork('isothermal',s,s.V*2)>0,true);
+ close(M.gasWork('isobaric',s,s.V*2),s.P*s.V,1e-6,'isobaric work');}
+// --- kinetics: Arrhenius increase with T; catalyst lowers barrier
+{const k300=M.arrheniusRate(300,M.EA_BASE),k330=M.arrheniusRate(330,M.EA_BASE);assert.equal(k330>k300,true);close(k300,0.05,1e-12);
+ assert.equal(M.arrheniusRate(300,M.EA_CATALYST)>M.arrheniusRate(300,M.EA_BASE),true,'catalyst raises k');
+ close(M.halfLife(0.1),Math.LN2/0.1,1e-12);close(M.timeToProductFraction(0.1,0.5),M.halfLife(0.1),1e-9);
+ assert.equal(M.timeToProductFraction(M.arrheniusRate(330,M.EA_CATALYST),0.5)<4,true,'guided mission reachable');}
+// --- function transform: domain/range/invertibility
+{const t={a:1,b:1,h:0,k:0};assert.equal(M.isOneToOne('sq',t),false);assert.equal(M.isOneToOne('cube',t),true);assert.equal(M.isOneToOne('sqrt',t),true);
+ const sh={a:1,b:1,h:2,k:0};const dom=M.transformedDomain('sqrt',sh);close(dom[0],2,1e-9,'shifted domain');
+ const rng=M.transformedRange('sq',{a:-2,b:1,h:0,k:1});assert.equal(rng[0],-Infinity);assert.equal(rng[1],1);
+ close(M.inverseTransform('cube',{a:2,b:1,h:0,k:1},M.transformedValue('cube',{a:2,b:1,h:0,k:1},0.7)),0.7,1e-9,'inverse');}
+// --- limits and continuity
+{const hole=M.probeLimits('hole',1e-6);close(hole.left,4,1e-4,'hole left');close(hole.right,4,1e-4,'hole right');
+ const jump=M.probeLimits('jump',1e-6);close(jump.left,2,1e-4);close(jump.right,4,1e-4);
+ assert.equal(M.continuityChecklist('hole').continuous,false);assert.equal(M.continuityChecklist('hole').limitExists,true);
+ assert.equal(M.continuityChecklist('jump').limitExists,false);assert.equal(M.continuityChecklist('asymptote').limitExists,false);
+ assert.equal(M.continuityChecklist('smooth').continuous,true);}
+// --- counting: P(n,r), C(n,r), pigeonhole
+assert.equal(M.permutationCount(5,2),20);assert.equal(M.combinationCount(5,2),10);assert.equal(M.combinationCount(6,0),1);assert.equal(M.permutationCount(3,5),0);
+assert.equal(M.pigeonholeGuarantee(10,3),4);assert.equal(M.pigeonholeGuarantee(13,3),5);assert.equal(M.pigeonholeGuarantee(13,12),2);
+assert.equal(M.listPermutations(['A','B','C'],2,100).length,6);assert.equal(M.listCombinations(['A','B','C','D'],2,100).length,6);assert.equal(M.listPermutations(['A','B','C'],2,3).length,3);
+// --- conics: focal sum = 2a, eccentricity e = c/a, parabola focus/directrix
+{const p={a:5,b:3};const f=M.ellipseFoci(p);close(f.c,4,1e-12);close(f.e,0.8,1e-12,'e');for(const t of [0,0.7,1.9,4]){close(M.focalSum(p,M.ellipsePoint(p,t)),10,1e-9,'PF1+PF2=2a');}
+ const circ={a:3,b:3};close(M.ellipseFoci(circ).e,0,1e-12,'circle e=0');
+ for(const t of [-2,0.5,3]){const pt=M.parabolaPoint(1.5,t);const d=M.parabolaFocusDistance(1.5,pt);close(d.toFocus,d.toDirectrix,1e-9,'PF = d');}}
+// --- Thales and similarity
+assert.equal(M.thalesRatios(10,8,4,3.2).equal,true);assert.equal(M.thalesRatios(10,8,4,3).equal,false);close(M.similarityRatios(2,6,10).area,24,1e-12);
+// --- neuron: all-or-none trigger, same peak for strong stimuli
+assert.equal(M.spikeTriggered(-60),false);assert.equal(M.spikeTriggered(-55),true);assert.equal(M.spikeTriggered(-40),true);
+close(M.apPeak(M.actionPotentialTrace(-40)),M.apPeak(M.actionPotentialTrace(-20)),1e-9,'all-or-none');
+assert.equal(M.apPeak(M.actionPotentialTrace(-60))<0,true,'subthreshold does not spike');
+// --- cell and enzyme
+assert.equal(M.daughterChromosomeCount(4),4);
+assert.equal(M.enzymeActivity(37,6.8,M.ENZYMES.amylase)>M.enzymeActivity(20,6.8,M.ENZYMES.amylase),true);
+assert.equal(M.enzymeActivity(70,6.8,M.ENZYMES.amylase)<0.05,true,'denatured');
+assert.equal(M.enzymeActivity(37,2,M.ENZYMES.pepsin)>M.enzymeActivity(37,6.8,M.ENZYMES.pepsin),true,'pepsin prefers acid');
 console.log('همهٔ آزمون‌های امنیت و هسته با موفقیت گذشتند.');

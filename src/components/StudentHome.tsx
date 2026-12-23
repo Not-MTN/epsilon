@@ -180,7 +180,7 @@ function ChapterHub({track, family, grade: gradeParam, chapterParam, activeId, s
   const overview = OVERVIEW[family];
   const tags = combinedTagsFor(selected.title, connections);
   const SelIcon = iconFor(selected);
-  const labQ = labQueryForChapter(selected) || (family === 'geology' ? '' : `subject=${family}`);
+  const labQ = labQueryForChapter(selected);
 
   return <section className="sh-hub" aria-label={`سرفصل‌های ${bookTitle}`}>
     <nav className="sh-crumbs" aria-label="مسیر">
@@ -252,7 +252,7 @@ function ChapterHub({track, family, grade: gradeParam, chapterParam, activeId, s
             </Link>
           </li>
           <li>
-            <Link href={`/lab?${labQ}`}>
+            <Link href={labQ ? `/lab?${labQ}` : '/lab'}>
               <span className="sh-step-n"><FlaskConical size={15} /></span>
               <span className="sh-step-copy"><strong>آزمایشگاه تعاملی فصل</strong><small>{labQ ? 'آزمایش مرتبط با این مبحث' : 'آزمایشگاه این درس'}</small></span>
               <ArrowLeft size={15} />

@@ -3,6 +3,7 @@ import {useEffect,useMemo,useState} from 'react';
 import {Pause,Play,RotateCcw,Eye,EyeOff,CircleCheck} from 'lucide-react';
 import {Chip,LabMission,LabModeToggle,MissionDone,RangeCard,fa,faLtr,ltr} from './LabUI';
 import {solvePills,type PillItem,type Box} from './vectorLayout';
+import {simulateIncline,sampleAt} from '@/lib/labModels';
 import {INCLINE_CHALLENGES,challengeSuccess,inclineStop} from '@/lib/labPhysics';
 import {useRef} from 'react';
 
@@ -41,24 +42,14 @@ export default function PhysicsGraphLab(controlled:{mission?:boolean;onMission?:
 
   const tr=rad(theta);
   const sinT=Math.sin(tr),cosT=Math.cos(tr);
-  const a=G*(sinT-mu*cosT);
-
-  // time when the body stops sliding up-slope (if decelerating)
-  const tStop=a<0&&v0>0?v0/(-a):Infinity;
-  // time when the block reaches the top of the ramp
-  const tReach=useMemo(()=>{
-    if(v0<=0&&a<=0)return Infinity;
-    if(Math.abs(a)<1e-6)return v0>0?LX/v0:Infinity;
-    const disc=v0*v0+2*a*LX;
-    if(disc<0)return Infinity;
-    const r1=(-v0+Math.sqrt(disc))/a,r2=(-v0-Math.sqrt(disc))/a;
-    const roots=[r1,r2].filter(r=>Number.isFinite(r)&&r>0);
-    return roots.length?Math.min(...roots):Infinity;
-  },[v0,a]);
-  const tEnd=Math.max(0.05,Math.min(3,tStop,tReach));
-  const vAt=(tm:number)=>Math.max(0,v0+a*tm);
-  const xAt=(tm:number)=>Math.max(0,v0*tm+0.5*a*tm*tm);
-  const v=vAt(t),x=Math.min(LX,xAt(t));
+  // Corrected free-mode kinematics: up-slope deceleration g(sinθ+μcosθ), down-slope g(sinθ−μcosθ), static hold if μ ≥ tanθ.
+  const sim=useMemo(()=>simulateIncline(theta,mu,v0,{tMax:6}),[theta,mu,v0]);
+  const tEnd=Math.max(0.05,sim.tEnd);
+  const vAt=(tm:number)=>sampleAt(sim.samples,tm,'v');
+  const xAt=(tm:number)=>sampleAt(sim.samples,tm,'x');
+  const v=vAt(t),x=xAt(t);
+  const aNow=Math.abs(v)>1e-6?(v>0?sim.aUp:sim.aDown):(sim.holdable?0:sim.aDown);
+  const a=aNow;
 
   const reset=()=>{setRunning(false);setT(0);setHasRun(false)};
   const playPause=()=>{
@@ -103,7 +94,7 @@ export default function PhysicsGraphLab(controlled:{mission?:boolean;onMission?:
   const hyp=Math.hypot(run,hr);
   const tHat={x:run/hyp,y:-hr/hyp};            // up-slope
   const nHat={x:-hr/hyp,y:-run/hyp};           // outward normal (up-left)
-  const fNow=F0+(Math.min(x,LX)/LX)*(F1-F0);
+  const fNow=0.5+(Math.max(-LX,Math.min(LX,x))/LX)*0.5;
   const baseX=gx0+run*fNow,baseY=GY-hr*fNow;
   const bw=62,bh=44;
   const bx=baseX+nHat.x*bh/2,by=baseY+nHat.y*bh/2;
@@ -142,13 +133,14 @@ export default function PhysicsGraphLab(controlled:{mission?:boolean;onMission?:
 
   // ---------- graph scales (viewBox 420 x 178) ----------
   const samples=[0,0.25,0.5,0.75,1].map(f=>f*tEnd);
-  const vmax=niceMax(Math.max(...samples.map(vAt)));
-  const xmax=niceMax(Math.max(...samples.map(xAt)));
+  const vmax=niceMax(Math.max(0.5,...samples.map(tm=>Math.abs(vAt(tm)))));
+  const xmax=niceMax(Math.max(0.5,...samples.map(tm=>Math.abs(xAt(tm)))));
 
   const W=420,H=178,x0=52,y0=132,px1=404,py0=34;
   const toX=(tm:number)=>x0+(Math.min(tm,tEnd)/tEnd)*(px1-x0);
-  const toVY=(val:number)=>y0-(Math.min(Math.max(0,val),vmax)/vmax)*(y0-py0);
-  const toXY=(val:number)=>y0-(Math.min(Math.max(0,val),xmax)/xmax)*(y0-py0);
+  const yMid=(y0+py0)/2,half=(y0-py0)/2;
+  const toVY=(val:number)=>yMid-(Math.max(-vmax,Math.min(vmax,val))/vmax)*half;
+  const toXY=(val:number)=>yMid-(Math.max(-xmax,Math.min(xmax,val))/xmax)*half;
   const curve=(val:(tm:number)=>number,mapY:(n:number)=>number)=>{
     const pts:Array<[number,number]>=[];
     for(let i=0;i<=40;i++){const tm=(i/40)*tEnd;pts.push([toX(tm),mapY(val(tm))]);}
@@ -168,11 +160,11 @@ export default function PhysicsGraphLab(controlled:{mission?:boolean;onMission?:
     return fa(v,0);
   };
   const xTicks=[0.25,0.5,0.75,1].map(f=>({pos:x0+f*(px1-x0),label:tickFmt(Number((tEnd*f).toFixed(2)))}));
-  const vTicks=[0.5,1].map(f=>({pos:y0-f*(y0-py0),label:tickFmt(Number((vmax*f).toFixed(2)))}));
-  const xTicksY=[0.5,1].map(f=>({pos:y0-f*(y0-py0),label:tickFmt(Number((xmax*f).toFixed(2)))}));
+  const vTicks=[-1,-0.5,0.5,1].map(f=>({pos:yMid-f*half,label:tickFmt(Number((vmax*f).toFixed(2)))}));
+  const xTicksY=[-1,-0.5,0.5,1].map(f=>({pos:yMid-f*half,label:tickFmt(Number((xmax*f).toFixed(2)))}));
   const axisMid=(x0+px1)/2;
 
-  const missionDone=mission&&hasRun&&a<0&&t>=tEnd-1e-3;
+  const missionDone=mission&&hasRun&&sim.stop==='held'&&t>=tEnd-1e-3;
   const areaAnnotationX=px1-98;
   const areaAnnotationY=y0-28;
 
@@ -294,8 +286,9 @@ export default function PhysicsGraphLab(controlled:{mission?:boolean;onMission?:
                 <text x={axisMid} y={H-8} textAnchor="middle" className="pgx-axis-label">زمان (ثانیه)</text>
                 {xTicks.map(tk=><text key={tk.pos} x={tk.pos} y={y0+15} textAnchor="middle" className="pgx-tick">{tk.label}</text>)}
                 {vTicks.map(tk=><text key={tk.pos} x={x0-7} y={tk.pos+3.5} textAnchor="end" className="pgx-tick">{tk.label}</text>)}
-                <text x={x0-7} y={y0+3.5} textAnchor="end" className="pgx-tick">{fa(0)}</text>
-                <path d={`${vPath} L ${curX.toFixed(1)} ${y0} L ${x0} ${y0} Z`} className="pgx-area"/>
+                <text x={x0-7} y={yMid+3.5} textAnchor="end" className="pgx-tick">{fa(0)}</text>
+                <line x1={x0} y1={yMid} x2={px1} y2={yMid} className="pgx-axis" strokeDasharray="3 3"/>
+                <path d={`${vPath} L ${curX.toFixed(1)} ${yMid} L ${x0} ${yMid} Z`} className="pgx-area"/>
                 <path d={vPath} className="pgx-curve"/>
                 <line x1={curX} y1={py0} x2={curX} y2={y0} className="pgx-cursor"/>
                 <circle cx={curX} cy={curVY} r="3.8" className="pgx-dot"/>
@@ -316,7 +309,7 @@ export default function PhysicsGraphLab(controlled:{mission?:boolean;onMission?:
                 <text x={axisMid} y={H-8} textAnchor="middle" className="pgx-axis-label">زمان (ثانیه)</text>
                 {xTicks.map(tk=><text key={tk.pos} x={tk.pos} y={y0+15} textAnchor="middle" className="pgx-tick">{tk.label}</text>)}
                 {xTicksY.map(tk=><text key={tk.pos} x={x0-7} y={tk.pos+3.5} textAnchor="end" className="pgx-tick">{tk.label}</text>)}
-                <text x={x0-7} y={y0+3.5} textAnchor="end" className="pgx-tick">{fa(0)}</text>
+                <text x={x0-7} y={yMid+3.5} textAnchor="end" className="pgx-tick">{fa(0)}</text>
                 <path d={xPath} className="pgx-curve"/>
                 <line x1={curX} y1={py0} x2={curX} y2={y0} className="pgx-cursor"/>
                 <circle cx={curX} cy={curXY} r="3.8" className="pgx-dot"/>
