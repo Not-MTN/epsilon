@@ -1,5 +1,7 @@
 'use client';
+import {createContext,useContext,useEffect} from 'react';
 import type {CSSProperties,ReactNode} from 'react';
+import {recordLabCompletion} from '@/lib/progress';
 import {Target,CircleCheck} from 'lucide-react';
 import {toPersianDigits} from '@/lib/persian';
 
@@ -47,7 +49,14 @@ export function LabMission({mission,title='ماموریت',children}:{mission:bo
   return <p className="lab-mission"><Target size={14}/><span><b>{title}:</b>{children}</span></p>;
 }
 
+/** Lab workspace provides the experiment id so completions are stored per experiment. */
+export const LabExpContext = createContext<string | null>(null);
+
 export function MissionDone({show,title,children}:{show:boolean;title:string;children:ReactNode}){
+  const expId = useContext(LabExpContext);
+  useEffect(() => {
+    if (show && expId) void recordLabCompletion(expId);
+  }, [show, expId]);
   if(!show)return null;
   return <div className="mission-done" role="status" aria-live="polite"><CircleCheck size={17}/><div><strong>{title}</strong>{children}</div></div>;
 }

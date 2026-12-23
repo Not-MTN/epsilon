@@ -1,4 +1,5 @@
 'use client';
+import {useState} from 'react';
 import type {CSSProperties, ReactNode} from 'react';
 import {LabMission, MissionDone, fa, faLtr} from './LabUI';
 
@@ -77,3 +78,49 @@ export function Toggle({label, on, onToggle}: {label: string; on: boolean; onTog
 export const n2 = (v: number, d = 2) => fa(v, d);
 export const ltrNum = (v: number, d = 2) => faLtr(v, d);
 export {fa, faLtr};
+
+export type TrialValues = Record<string, number | string>;
+
+/**
+ * Collapsible "ثبت آزمایش" log: snapshot the live parameters and outputs, compare up to six trials side by side,
+ * clear them, or export CSV (generated in the browser; raw Latin numbers so spreadsheets read them).
+ */
+export function TrialLog({current, max = 6}: {current: TrialValues; max?: number}) {
+  const [open, setOpen] = useState(false);
+  const [rows, setRows] = useState<TrialValues[]>([]);
+  const columns = Object.keys(current);
+  const shown = (v: number | string) => (typeof v === 'number' ? (Number.isFinite(v) ? faLtr(v, 2) : '∞') : v);
+
+  const record = () => setRows(r => [...r, {...current}].slice(-max));
+  const clear = () => setRows([]);
+  const exportCsv = () => {
+    const head = columns.join(',');
+    const body = rows.map(r => columns.map(c => String(r[c])).join(','));
+    const blob = new Blob([[head, ...body].join('\n')], {type: 'text/csv;charset=utf-8'});
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'epsilon-trials.csv';
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  return <div className={`trial-log${open ? ' open' : ''}`}>
+    <button type="button" className="trial-head" aria-expanded={open} onClick={() => setOpen(o => !o)}>
+      جدول ثبت آزمایش‌ها <span dir="ltr">({faLtr(rows.length, 0)}/{faLtr(max, 0)})</span>
+    </button>
+    {open && <div className="trial-body">
+      <div className="trial-actions">
+        <button type="button" className="sbx-toggle" onClick={record} disabled={rows.length >= max}>ثبت آزمایش</button>
+        <button type="button" className="sbx-toggle" onClick={clear} disabled={!rows.length}>پاک‌سازی</button>
+        <button type="button" className="sbx-toggle" onClick={exportCsv} disabled={!rows.length}>خروجی CSV</button>
+      </div>
+      {rows.length === 0
+        ? <p className="xl-note">پارامترها را تنظیم کنید و «ثبت آزمایش» را بزنید تا نتیجه‌ها کنار هم قرار بگیرند.</p>
+        : <div className="trial-scroll"><table className="trial-table">
+            <thead><tr><th>#</th>{columns.map(c => <th key={c}>{c}</th>)}</tr></thead>
+            <tbody>{rows.map((r, i) => <tr key={i}><td>{faLtr(i + 1, 0)}</td>{columns.map(c => <td key={c} dir="ltr">{shown(r[c])}</td>)}</tr>)}</tbody>
+          </table></div>}
+    </div>}
+  </div>;
+}

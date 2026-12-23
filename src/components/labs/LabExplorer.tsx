@@ -8,6 +8,7 @@ import {
   type EngineType, type Experiment, type Subject, type Topic,
 } from '@/data/labCatalog';
 import {LAB_COMPONENTS, LabThumb, labProps} from './LabRegistry';
+import {LabExpContext} from './LabUI';
 import {toPersianDigits} from '@/lib/persian';
 
 const fa = (n: number | string) => toPersianDigits(n);
@@ -191,7 +192,7 @@ function LabWorkspace({subject, topic, exp, go}: {subject: Subject; topic: Topic
       <span className={`lx-engine tone-${meta.tone}`}><b>{meta.label}</b><small>{meta.sub}</small></span>
       <span className="lx-grade">پایه {GRADE_TXT[exp.grade]} · {exp.title}</span>
     </div>
-    <Lab {...labProps(exp.lab)} />
+    <LabExpContext.Provider value={exp.id}><Lab {...labProps(exp.lab)} /></LabExpContext.Provider>
   </section>;
 }
 

@@ -11,11 +11,11 @@ import {chapters, connections, type Track} from '@/data/curriculum-graph';
 import {resolveChapter} from '@/lib/core';
 import {toPersianDigits} from '@/lib/persian';
 import {db} from '@/lib/db';
-import {useProgress} from '@/lib/progress';
+import {useLabCompletions, useProgress} from '@/lib/progress';
 import {
   FAMILY_META, FAMILY_ORDER, GRADE_NAME, combinedTagsFor, familyOf, iconFor, type Family,
 } from '@/lib/curriculum-ui';
-import {labQueryForChapter} from '@/data/labCatalog';
+import {labQueryForChapter, labLinkForChapter} from '@/data/labCatalog';
 
 const KnowledgeMap = dynamic(() => import('./KnowledgeMap'), {ssr: false});
 
@@ -41,8 +41,16 @@ const OVERVIEW: Record<Family, string> = {
   geology: 'در این فصل فرایندهای زمین را در مقیاس زمانی و مکانی بررسی می‌کنی و کاربرد آن‌ها را می‌بینی.',
 };
 
-/** Share of a chapter that is studied: active = 20٪, studied = 45٪ (matches the rest of the app). */
-const masteryOf = (c: Chapter, activeId: string, studied: Set<string>) => (c.id === activeId ? 0.2 : studied.has(c.id) ? 0.45 : 0);
+/**
+ * Real chapter mastery from persisted records only:
+ * 40٪ once a study session is recorded (telemetrySessions) + 60٪ once its linked lab mission is completed (labCompletions).
+ * A fresh chapter is always 0.
+ */
+const masteryFor = (c: Chapter, studied: Set<string>, completed: Set<string>): number => {
+  const exp = labLinkForChapter(c).exp;
+  const labDone = !!exp && completed.has(exp);
+  return (studied.has(c.id) ? 0.4 : 0) + (labDone ? 0.6 : 0);
+};
 
 /* ------------------------------------------------------------------ */
 /*  Profile + URL state                                                */
@@ -82,7 +90,7 @@ function useHomeRoute() {
 /* ------------------------------------------------------------------ */
 /*  Momentum strip                                                     */
 /* ------------------------------------------------------------------ */
-function ContinueCard({chapter, onOpenHub}: {chapter: Chapter; onOpenHub: () => void}) {
+function ContinueCard({chapter, value, onOpenHub}: {chapter: Chapter; value: number; onOpenHub: () => void}) {
   const Icon = iconFor(chapter);
   const family = familyOf(chapter);
   const meta = FAMILY_META[family];
@@ -93,8 +101,8 @@ function ContinueCard({chapter, onOpenHub}: {chapter: Chapter; onOpenHub: () => 
     </div>
     <h2 className="sh-continue-title">{chapter.title}</h2>
     <div className="sh-progress">
-      <div className="sh-progress-head"><span>پیشرفت این فصل</span><b>{pct(20)}</b></div>
-      <div className="sh-track" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={20} aria-label="پیشرفت فصل فعال"><i style={{width: '20%'}} /></div>
+      <div className="sh-progress-head"><span>پیشرفت این فصل</span><b>{pct(Math.round(value * 100))}</b></div>
+      <div className="sh-track" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(value * 100)} aria-label="پیشرفت فصل فعال"><i style={{width: `${Math.round(value * 100)}%`}} /></div>
     </div>
     <div className="sh-continue-actions">
       <Link className="sh-cta" href={`/lesson?chapter=${encodeURIComponent(chapter.id)}`}>ادامه یادگیری <ArrowLeft size={16} /></Link>
@@ -117,11 +125,11 @@ function MetricCard({icon, tint, title, value, sub, href, children}: {icon: Reac
     : <article className="sh-metric ep-card">{body}</article>;
 }
 
-function MomentumStrip({activeChapter, studied, streak, todayDone, due, trackMastery, onOpenHub}: {
-  activeChapter: Chapter; studied: Set<string>; streak: number; todayDone: number; due: number; trackMastery: number; onOpenHub: () => void;
+function MomentumStrip({activeChapter, mastery, streak, todayDone, due, trackMastery, studied, onOpenHub}: {
+  activeChapter: Chapter; mastery: (c: Chapter) => number; streak: number; todayDone: number; due: number; trackMastery: number; studied: Set<string>; onOpenHub: () => void;
 }) {
   return <section className="sh-momentum" aria-label="ادامه مطالعه و شاخص‌ها">
-    <ContinueCard chapter={activeChapter} onOpenHub={onOpenHub} />
+    <ContinueCard chapter={activeChapter} value={mastery(activeChapter)} onOpenHub={onOpenHub} />
     <div className="sh-metrics">
       <MetricCard icon={<Flame size={16} />} tint="#F59E0B" title="تداوم مطالعه" sub={`${fa(todayDone)} اقدام امروز`} value={`${fa(streak)} روز پیاپی`} />
       <MetricCard icon={<Brain size={16} />} tint="#0D9488" title="مرور فعال حافظه" sub={due === 0 ? 'همه مرور شد' : 'کارت سررسید امروز'}
@@ -136,22 +144,22 @@ function MomentumStrip({activeChapter, studied, streak, todayDone, due, trackMas
 /* ------------------------------------------------------------------ */
 /*  Subject book grid (zero charts)                                    */
 /* ------------------------------------------------------------------ */
-function SubjectGrid({track, activeId, studied, onOpen}: {track: Track; activeId: string; studied: Set<string>; onOpen: (family: Family) => void}) {
+function SubjectGrid({track, mastery, onOpen}: {track: Track; mastery: (c: Chapter) => number; onOpen: (family: Family) => void}) {
   const books = FAMILY_ORDER[track].filter(f => BOOK_TITLE[track][f]);
   return <section className="sh-books" aria-label="درس‌ها">
     <h2 className="sh-section-title">درس‌های پایه‌های {track === 'math' ? 'ریاضی و فیزیک' : 'علوم تجربی'}</h2>
     <div className="sh-book-grid">
       {books.map(f => {
         const list = chapters.filter(c => c.track === track && familyOf(c) === f);
-        const mastery = list.length ? list.reduce((n, c) => n + masteryOf(c, activeId, studied), 0) / list.length : 0;
+        const avg = list.length ? list.reduce((n, c) => n + mastery(c), 0) / list.length : 0;
         const meta = FAMILY_META[f];
         const Icon = meta.Icon;
         return <button key={f} type="button" className="sh-book ep-card ep-card-interactive" onClick={() => onOpen(f)} style={{'--c': meta.color} as React.CSSProperties}>
           <span className="sh-book-ic"><Icon size={22} strokeWidth={2} /></span>
           <strong className="sh-book-title">{BOOK_TITLE[track][f]}</strong>
           <small className="sh-book-count">{fa(list.length)} فصل در {fa(GRADES.filter(g => list.some(c => c.grade === g)).length)} پایه</small>
-          <span className="sh-bar" aria-label={`تسلط ${pct(mastery * 100)}`}><i style={{width: `${Math.round(mastery * 100)}%`}} /></span>
-          <span className="sh-book-foot"><b>{pct(mastery * 100)}</b><span className="sh-cta-sm">ورود به درس <ArrowLeft size={14} /></span></span>
+          <span className="sh-bar" aria-label={`تسلط ${pct(avg * 100)}`}><i style={{width: `${Math.round(avg * 100)}%`}} /></span>
+          <span className="sh-book-foot"><b>{pct(avg * 100)}</b><span className="sh-cta-sm">ورود به درس <ArrowLeft size={14} /></span></span>
         </button>;
       })}
     </div>
@@ -161,8 +169,8 @@ function SubjectGrid({track, activeId, studied, onOpen}: {track: Track; activeId
 /* ------------------------------------------------------------------ */
 /*  Chapter study hub                                                  */
 /* ------------------------------------------------------------------ */
-function ChapterHub({track, family, grade: gradeParam, chapterParam, activeId, studied, profileGrade, go}: {
-  track: Track; family: Family; grade: number | null; chapterParam: string | null; activeId: string; studied: Set<string>; profileGrade: 10 | 11 | 12;
+function ChapterHub({track, family, grade: gradeParam, chapterParam, activeId, mastery, studied, profileGrade, go}: {
+  track: Track; family: Family; grade: number | null; chapterParam: string | null; activeId: string; mastery: (c: Chapter) => number; studied: Set<string>; profileGrade: 10 | 11 | 12;
   go: (patch: Record<string, string | null>) => void;
 }) {
   const bookTitle = BOOK_TITLE[track][family] || FAMILY_META[family].label;
@@ -175,7 +183,7 @@ function ChapterHub({track, family, grade: gradeParam, chapterParam, activeId, s
   if (!selected) {
     return <p className="sh-empty">برای این درس فصلی ثبت نشده است.</p>;
   }
-  const value = masteryOf(selected, activeId, studied);
+  const value = mastery(selected);
   const isStudied = studied.has(selected.id);
   const overview = OVERVIEW[family];
   const tags = combinedTagsFor(selected.title, connections);
@@ -202,7 +210,7 @@ function ChapterHub({track, family, grade: gradeParam, chapterParam, activeId, s
         {list.map(c => {
           const ChIcon = iconFor(c);
           const active = c.id === selected.id;
-          const m = masteryOf(c, activeId, studied);
+          const m = mastery(c);
           const sub = combinedTagsFor(c.title, connections)[0];
           return <button key={c.id} type="button" className={`sh-ch${active ? ' is-active' : ''}`} aria-current={active ? 'true' : undefined}
             onClick={() => go({chapter: c.id})} style={{'--c': meta.color} as React.CSSProperties}>
@@ -290,8 +298,10 @@ function Home() {
     : (profileActive || chapters.find(c => c.track === track && c.grade === grade)?.id || '');
   const activeChapter = chapters.find(c => c.id === activeId) || chapters[0];
   const studied = useMemo(() => new Set(progress.studiedChapters), [progress.studiedChapters]);
+  const {completed} = useLabCompletions();
+  const mastery = (c: Chapter) => masteryFor(c, studied, completed);
   const trackChapters = chapters.filter(c => c.track === track);
-  const trackMastery = trackChapters.length ? trackChapters.reduce((n, c) => n + masteryOf(c, activeId, studied), 0) / trackChapters.length : 0;
+  const trackMastery = trackChapters.length ? trackChapters.reduce((n, c) => n + mastery(c), 0) / trackChapters.length : 0;
 
   const view = params.get('view');
   const book = params.get('book') as Family | null;
@@ -318,12 +328,12 @@ function Home() {
         </section>
       : book && (FAMILY_ORDER[track] as Family[]).includes(book)
         ? <ChapterHub track={track} family={book} grade={Number(params.get('grade')) || null} chapterParam={requestedChapter} activeId={activeId}
-            studied={studied} profileGrade={grade} go={go} />
+            studied={studied} mastery={mastery} profileGrade={grade} go={go} />
         : <>
-            <MomentumStrip activeChapter={activeChapter} studied={studied} streak={progress.streak}
+            <MomentumStrip activeChapter={activeChapter} mastery={mastery} studied={studied} streak={progress.streak}
               todayDone={progress.todaySessions + progress.todayReviews} due={progress.dueReviews} trackMastery={trackMastery}
               onOpenHub={() => go({book: familyOf(activeChapter), grade: String(activeChapter.grade), chapter: activeChapter.id})} />
-            <SubjectGrid track={track} activeId={activeId} studied={studied} onOpen={f => go({book: f, grade: null, chapter: null})} />
+            <SubjectGrid track={track} mastery={mastery} onOpen={f => go({book: f, grade: null, chapter: null})} />
           </>}
   </div>;
 }

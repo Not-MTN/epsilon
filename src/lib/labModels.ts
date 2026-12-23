@@ -472,3 +472,138 @@ export const ENZYMES = {
   amylase: {label: 'آمیلاز بزاقی', tOpt: 37, pHOpt: 6.8, tDenature: 50},
   pepsin: {label: 'پپسین معده', tOpt: 37, pHOpt: 2, tDenature: 50},
 } as const;
+
+/* =====================================================================
+ * Electricity: series / parallel with internal battery resistance
+ * ===================================================================== */
+
+export const FUSE_A = 3; // safe current limit of the bench fuse (A)
+
+export type CircuitTopology = 'series' | 'parallel';
+export type CircuitInput = {
+  emf: number;            // ε, volts
+  r: number;              // internal resistance, Ω
+  lampOhm: number;        // lamp resistance, Ω
+  extraOhm: number | null; // second resistor, or null when it is not installed
+  topology: CircuitTopology;
+  closed: boolean;
+};
+export type CircuitState = {
+  Req: number;      // external equivalent resistance (Ω)
+  I: number;        // total current (A); Infinity for a dead short
+  VT: number;       // terminal voltage ε − I·r (V)
+  Ilamp: number;    // current through the lamp branch (A)
+  Iextra: number;   // current through the extra resistor (A)
+  Pext: number;     // power delivered to the external circuit (W)
+  Pint: number;     // power wasted inside the battery (W)
+  overload: boolean;
+};
+
+/**
+ * Ideal wires, one lamp and an optional resistor.
+ * Series: Req = R_lamp + R_extra. Parallel: Req = R_lamp·R_extra / (R_lamp + R_extra).
+ * Terminal voltage V_T = ε − I·r (the battery drops voltage across its own resistance).
+ */
+export function circuitSolve(p: CircuitInput): CircuitState {
+  const ext = p.extraOhm;
+  let Req: number;
+  if (p.topology === 'series') Req = p.lampOhm + (ext ?? 0);
+  else Req = ext === null ? p.lampOhm : (p.lampOhm * ext) / (p.lampOhm + ext);
+
+  if (!p.closed) {
+    return {Req, I: 0, VT: p.emf, Ilamp: 0, Iextra: 0, Pext: 0, Pint: 0, overload: false};
+  }
+  const total = Req + p.r;
+  if (total <= 0) {
+    // ideal source across zero resistance: a dead short, the fuse must trip
+    return {Req, I: Infinity, VT: 0, Ilamp: Infinity, Iextra: 0, Pext: 0, Pint: Infinity, overload: true};
+  }
+  const I = p.emf / total;
+  const VT = p.emf - I * p.r;
+  let Ilamp: number, Iextra: number;
+  if (p.topology === 'series') {
+    Ilamp = I;
+    Iextra = ext === null ? 0 : I;
+  } else {
+    Ilamp = VT / p.lampOhm;
+    Iextra = ext === null ? 0 : VT / ext;
+  }
+  return {
+    Req, I, VT, Ilamp, Iextra,
+    Pext: VT * I,
+    Pint: I * I * p.r,
+    overload: I > FUSE_A,
+  };
+}
+
+/* =====================================================================
+ * Genetics: Mendelian crosses, Punnett squares, ABO blood groups
+ * ===================================================================== */
+
+/** Genotype string with the dominant (capital) allele first, e.g. 'aA' → 'Aa'. */
+export const normGenotype = (g: string): string => {
+  const [x, y] = [g[0], g[1]];
+  return (x === x.toUpperCase() ? x : y).concat(x === x.toUpperCase() ? y : x);
+};
+
+/** Punnett square cells for two parents with two alleles each (rows: parent 1, cols: parent 2). */
+export function punnettSquare(p1: string, p2: string): string[][] {
+  return [0, 1].map(i => [0, 1].map(j => normGenotype(p1[i] + p2[j])));
+}
+
+/** Monohybrid cross: counts of each genotype out of 4 and the dominant share. */
+export function monohybridRatio(p1: string, p2: string): {counts: Record<string, number>; dominantShare: number} {
+  const counts: Record<string, number> = {};
+  punnettSquare(p1, p2).flat().forEach(g => { counts[g] = (counts[g] || 0) + 1; });
+  const dominant = Object.entries(counts).filter(([g]) => /[A-Z]/.test(g)).reduce((n, [, c]) => n + c, 0);
+  return {counts, dominantShare: dominant / 4};
+}
+
+/** Dihybrid cross of two parents (each a 2-allele pair per trait): counts of the four phenotypes out of 16. */
+export function dihybridPhenotypeCounts(p1: [string, string], p2: [string, string]): Record<'A_B_' | 'A_bb' | 'aaB_' | 'aabb', number> {
+  const out = {A_B_: 0, A_bb: 0, aaB_: 0, aabb: 0};
+  const combos = (a: string, b: string) => [a[0] + b[0], a[0] + b[1], a[1] + b[0], a[1] + b[1]];
+  const ga = combos(p1[0], p2[0]); // trait 1 genotypes (4)
+  const gb = combos(p1[1], p2[1]); // trait 2 genotypes (4)
+  for (const x of ga) for (const y of gb) {
+    const dA = /[A-Z]/.test(x), dB = /[A-Z]/.test(y);
+    if (dA && dB) out.A_B_++;
+    else if (dA) out.A_bb++;
+    else if (dB) out.aaB_++;
+    else out.aabb++;
+  }
+  return out;
+}
+
+export type ABOPhenotype = 'A' | 'B' | 'AB' | 'O';
+/** Offspring blood-group probabilities for two parents given as allele pairs drawn from {A, B, O}. */
+export function aboOffspring(p1: string, p2: string): Record<ABOPhenotype, number> {
+  const out: Record<ABOPhenotype, number> = {A: 0, B: 0, AB: 0, O: 0};
+  for (const x of [p1[0], p1[1]]) for (const y of [p2[0], p2[1]]) {
+    const s = [x, y].sort().join('');
+    const pheno: ABOPhenotype = s === 'AB' ? 'AB' : s.includes('A') ? 'A' : s.includes('B') ? 'B' : 'O';
+    out[pheno] += 0.25;
+  }
+  return out;
+}
+
+/* =====================================================================
+ * Conics: hyperbola x²/a² − y²/b² = 1
+ * ===================================================================== */
+
+/** c = √(a²+b²); foci (±c, 0); asymptote slope ±b/a; eccentricity e = c/a > 1. */
+export function hyperbolaFoci(p: {a: number; b: number}): {c: number; f1: [number, number]; f2: [number, number]; e: number; slope: number} {
+  const c = Math.sqrt(p.a * p.a + p.b * p.b);
+  return {c, f1: [-c, 0], f2: [c, 0], e: c / p.a, slope: p.b / p.a};
+}
+
+/** Constant difference of focal distances |d1 − d2| = 2a for every point on the hyperbola. */
+export function focalDifference(p: {a: number; b: number}, pt: [number, number]): number {
+  const {f1, f2} = hyperbolaFoci(p);
+  return Math.abs(Math.hypot(pt[0] - f1[0], pt[1] - f1[1]) - Math.hypot(pt[0] - f2[0], pt[1] - f2[1]));
+}
+
+/** A point on the right branch: x = a·cosh t, y = b·sinh t. */
+export function hyperbolaPoint(p: {a: number; b: number}, t: number): [number, number] {
+  return [p.a * Math.cosh(t), p.b * Math.sinh(t)];
+}

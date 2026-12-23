@@ -27,6 +27,7 @@ export const LAB_COMPONENTS: Record<LabKey, ComponentType<any>> = {
   mitosis: load(() => import('./BiologyCellLab')),
   enzyme: load(() => import('./BiologyEnzymeLab')),
   neuron: load(() => import('./BiologyNeuronLab')),
+  genetics: load(() => import('./BiologyGeneticsLab')),
 };
 
 /** Props passed to a lab. Geometry needs its mode; the rest take none. */
@@ -56,6 +57,7 @@ export function LabThumb({kind}: {kind: LabKey}) {
     case 'similarity': return <svg {...c}><polygon points="30,78 70,78 50,40" className="lx-th-wire" fill="none" /><polygon points="80,78 140,78 110,20" className="lx-th-tangent" fill="none" /></svg>;
     case 'mitosis': return <svg {...c}><circle cx="46" cy="46" r="26" className="lx-th-glass" /><circle cx="118" cy="46" r="20" className="lx-th-glass" /><circle cx="118" cy="30" r="0" /><circle cx="40" cy="40" r="3" className="lx-th-node" /><circle cx="52" cy="52" r="3" className="lx-th-node" /><circle cx="110" cy="42" r="3" className="lx-th-node" /><circle cx="122" cy="54" r="3" className="lx-th-node" /></svg>;
     case 'enzyme': return <svg {...c}><path d="M 14 70 Q 80 4 146 70" className="lx-th-curve" fill="none" /><line x1="14" y1="78" x2="146" y2="78" className="lx-th-axis" /><circle cx="80" cy="18" r="5" className="lx-th-node" /></svg>;
+    case 'genetics': return <svg {...c}><rect x="28" y="12" width="104" height="68" rx="8" className="lx-th-glass" /><line x1="80" y1="12" x2="80" y2="80" className="lx-th-axis" /><line x1="28" y1="46" x2="132" y2="46" className="lx-th-axis" /><circle cx="54" cy="29" r="6" className="lx-th-node" /><circle cx="106" cy="63" r="6" className="lx-th-node odd" /></svg>;
     case 'neuron': return <svg {...c}><path d="M 12 60 L 40 60 L 52 46 L 60 60 L 80 60 L 88 22 L 96 70 L 104 60 L 148 60" className="lx-th-curve" fill="none" /><line x1="12" y1="30" x2="148" y2="30" className="lx-th-tangent" /></svg>;
     default: return null;
   }

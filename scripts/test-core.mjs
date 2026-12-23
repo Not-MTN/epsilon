@@ -96,3 +96,56 @@ assert.equal(M.enzymeActivity(37,6.8,M.ENZYMES.amylase)>M.enzymeActivity(20,6.8,
 assert.equal(M.enzymeActivity(70,6.8,M.ENZYMES.amylase)<0.05,true,'denatured');
 assert.equal(M.enzymeActivity(37,2,M.ENZYMES.pepsin)>M.enzymeActivity(37,6.8,M.ENZYMES.pepsin),true,'pepsin prefers acid');
 console.log('همهٔ آزمون‌های امنیت و هسته با موفقیت گذشتند.');
+
+/* ---------- Sprint 1: circuit series / parallel / internal resistance ---------- */
+{
+  const base = {emf: 12, r: 0, lampOhm: 6, extraOhm: null, topology: 'series', closed: true};
+  const open = M.circuitSolve({...base, closed: false});
+  assert.equal(open.I, 0);
+  assert.equal(open.VT, 12);
+  const ideal = M.circuitSolve({...base, extraOhm: 10});
+  close(ideal.I, 12 / 16, 1e-9, 'series ideal I = V/R');
+  close(ideal.VT, 12, 1e-9, 'ideal terminal voltage equals emf');
+  const withR = M.circuitSolve({...base, r: 2, extraOhm: 10});
+  close(withR.I, 12 / 18, 1e-9, 'I = ε/(R+r)');
+  close(withR.VT, 12 - withR.I * 2, 1e-9, 'V_T = ε − I·r');
+  close(withR.Pext + withR.Pint, 12 * withR.I, 1e-9, 'power balance ε·I = P_ext + P_int');
+  const par = M.circuitSolve({...base, topology: 'parallel', extraOhm: 6, r: 0});
+  close(par.Req, 3, 1e-9, 'parallel Req = R1R2/(R1+R2)');
+  close(par.Ilamp + par.Iextra, par.I, 1e-9, 'Kirchhoff current law at the node');
+  close(par.Ilamp, 2, 1e-9, 'each branch sees full voltage in parallel');
+  assert.equal(par.overload, true, 'I = 4 A exceeds the 3 A fuse');
+  const sh = M.circuitSolve({...base, emf: 5, r: 0, extraOhm: 0, topology: 'parallel'});
+  assert.equal(sh.I, Infinity);
+  assert.equal(sh.overload, true);
+  assert.equal(M.FUSE_A, 3);
+}
+console.log('مدار: موازی، مقاومت داخلی و فیوز — ok');
+
+/* ---------- Sprint 1: genetics and hyperbola ---------- */
+{
+  assert.equal(M.normGenotype('aA'), 'Aa');
+  assert.equal(M.normGenotype('Aa'), 'Aa');
+  const mono = M.monohybridRatio('Aa', 'Aa');
+  assert.deepEqual(mono.counts, {AA: 1, Aa: 2, aa: 1});
+  close(mono.dominantShare, 0.75, 1e-12, 'Aa × Aa dominant phenotype is 3/4');
+  const di = M.dihybridPhenotypeCounts(['Aa', 'Bb'], ['Aa', 'Bb']);
+  assert.deepEqual(di, {A_B_: 9, A_bb: 3, aaB_: 3, aabb: 1});
+  const abo = M.aboOffspring('AO', 'BO');
+  assert.deepEqual(abo, {A: 0.25, B: 0.25, AB: 0.25, O: 0.25});
+  const abo2 = M.aboOffspring('AB', 'OO');
+  assert.deepEqual(abo2, {A: 0.5, B: 0.5, AB: 0, O: 0});
+  const sq = M.punnettSquare('Aa', 'Aa');
+  assert.deepEqual(sq, [['AA', 'Aa'], ['Aa', 'aa']]);
+}
+{
+  const p = {a: 3, b: 4};
+  const f = M.hyperbolaFoci(p);
+  close(f.c, 5, 1e-12, 'c = √(a²+b²)');
+  close(f.e, 5 / 3, 1e-12, 'e = c/a');
+  close(f.slope, 4 / 3, 1e-12, 'asymptote slope b/a');
+  for (const t of [0.2, 0.7, 1.4]) {
+    close(M.focalDifference(p, M.hyperbolaPoint(p, t)), 2 * p.a, 1e-9, 'focal difference = 2a');
+  }
+}
+console.log('ژنتیک و هذلولی — ok');

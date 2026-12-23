@@ -2531,3 +2531,31 @@ html[data-skin=tactile] .ep-chapter-emblem{border-radius:12px;border:2px solid c
 .enz-val{font-size:28px;color:var(--ink)}
 .enz-note{font-size:12px;color:var(--muted)}
 .lx-th-ghost{stroke:var(--muted);fill:none;stroke-dasharray:4 4;opacity:.6}
+.sbx-formula{margin-top:8px;padding:8px 12px;border-radius:12px;background:var(--surface);border:1px solid var(--line);font-size:13px;font-weight:700;color:var(--ink);unicode-bidi:isolate;overflow-wrap:anywhere}
+.sbx-warn{fill:#dc2626;font-size:13px;font-weight:800}
+.gen-stage{display:grid;gap:12px;padding:12px}
+.gen-square{border-collapse:separate;border-spacing:6px;margin:0 auto;font-size:15px;font-weight:800;color:var(--ink)}
+.gen-square th{color:var(--muted);font-size:13px;padding:4px 10px}
+.gen-square td{width:64px;height:52px;text-align:center;border-radius:12px;background:color-mix(in srgb,var(--blue,#2563eb) 10%,var(--surface));border:1px solid var(--line)}
+.gen-bars{display:grid;gap:8px}
+.gen-bar-row{display:grid;grid-template-columns:minmax(78px,auto) 1fr 52px;gap:8px;align-items:center;font-size:12px;color:var(--ink-soft)}
+.gen-bar-track{height:12px;border-radius:999px;background:var(--line);overflow:hidden;display:block}
+.gen-bar-track i{display:block;height:100%;background:linear-gradient(90deg,#059669,#2563eb);border-radius:999px}
+.gen-bar-row b{text-align:left;color:var(--ink)}
+.gen-select{border:1px solid var(--line-strong);border-radius:10px;padding:6px 8px;background:var(--surface);color:var(--ink);font-weight:700}
+.gen-challenges{display:grid;gap:6px;margin-top:10px;font-size:12px;color:var(--muted)}
+.gen-challenges>div{padding:6px 10px;border-radius:10px;border:1px solid var(--line)}
+.gen-challenges>div.ok{color:#047857;border-color:#059669;background:color-mix(in srgb,#059669 12%,transparent)}
+.trial-log{margin-top:10px;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
+.trial-head{width:100%;text-align:right;padding:9px 12px;border:0;background:transparent;color:var(--ink);font-weight:800;font-size:13px;cursor:pointer}
+.trial-body{padding:0 10px 10px;display:grid;gap:8px}
+.trial-actions{display:flex;gap:6px;flex-wrap:wrap}
+.trial-actions .sbx-toggle:disabled{opacity:.45;cursor:not-allowed}
+.trial-scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
+.trial-table{width:100%;border-collapse:collapse;font-size:11.5px;min-width:360px}
+.trial-table th,.trial-table td{padding:5px 6px;border-bottom:1px solid var(--line);text-align:center;color:var(--ink-soft);white-space:nowrap}
+.trial-table th{color:var(--muted);font-weight:700}
+/* Narrow screens: the circuit's SVG labels would render below legible size, so the same values live in the HTML readouts and formula card. */
+@media (max-width:640px){
+  .cir-tiny,.sbx-meter-group{display:none}
+}

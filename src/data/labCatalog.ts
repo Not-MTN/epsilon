@@ -12,7 +12,7 @@ export type LabKey =
   | 'incline' | 'graph' | 'counting'
   | 'calculus' | 'function' | 'limit' | 'conic'
   | 'thales' | 'similarity'
-  | 'mitosis' | 'enzyme' | 'neuron';
+  | 'mitosis' | 'enzyme' | 'neuron' | 'genetics';
 
 export type SchematicKind = LabKey;
 
@@ -77,6 +77,7 @@ const EXP = {
   similarity: E({id: 'similarity-ratio', title: 'ضریب تشابه، مساحت و محیط', grade: 10, engine: 'discovery', lab: 'similarity', discover: 'ضریب تشابه را تغییر بده و کشف کن مساحت با k² و محیط با k تغییر می‌کند.', minutes: 8}),
   mitosis: E({id: 'mitosis-stages', title: 'مراحل میتوز و تقسیم یاخته', grade: 11, engine: 'discovery', lab: 'mitosis', discover: 'مراحل میتوز را پشت سر بگذار و ببین هر یاختهٔ دختری چند کروموزوم دارد.', minutes: 10}),
   enzyme: E({id: 'enzyme-digestion', title: 'فعالیت آنزیم‌های گوارشی', grade: 10, engine: 'practical', lab: 'enzyme', discover: 'دما و pH را تغییر بده و ببین آمیلاز و پپسین در چه شرایطی بیشترین فعالیت را دارند.', minutes: 10}),
+  genetics: E({id: 'genetics-punnett', title: 'مربع پانت و نسبت‌های مندلی', grade: 12, engine: 'discovery', lab: 'genetics', discover: 'نسبت ۳:۱ و ۹:۳:۳:۱ را از روی مربع پانت بیاب و گروه خونی فرزندان را حساب کن.', minutes: 12}),
   neuron: E({id: 'neuron-action', title: 'پتانسیل عمل و قانون همه‌یا‌هیچ', grade: 11, engine: 'discovery', lab: 'neuron', discover: 'محرک را بالا ببر تا از آستانه بگذرد و ببین چرا پیک پیام عصبی همیشه یکسان است.', minutes: 10}),
 };
 
@@ -129,6 +130,7 @@ export const LAB_SUBJECTS: Subject[] = [
       topic('cell', 'یاخته و تقسیم آن', [EXP.mitosis]),
       topic('digestion', 'گوارش و جذب مواد', [EXP.enzyme]),
       topic('nervous', 'تنظیم عصبی', [EXP.neuron]),
+      topic('genetics', 'ژنتیک و وراثت', [EXP.genetics]),
     ],
   },
 ];
@@ -190,6 +192,7 @@ export function labLinkForChapter(c: {title: string; subject: string}): {subject
     if (/تقسیم/.test(t)) return {subject: 'biology', topic: 'cell', exp: EXP.mitosis.id};
     if (/گوارش/.test(t)) return {subject: 'biology', topic: 'digestion', exp: EXP.enzyme.id};
     if (/عصبی/.test(t)) return {subject: 'biology', topic: 'nervous', exp: EXP.neuron.id};
+    if (/وراث|ژنتیک|نسل/.test(t)) return {subject: 'biology', topic: 'genetics', exp: EXP.genetics.id};
     return {subject: 'biology'};
   }
   return {};

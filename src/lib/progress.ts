@@ -91,6 +91,32 @@ export function mergeProgress(rows: {sessions: any[]; reviews: any[]}): Progress
   };
 }
 
+/** Persist a completed lab mission (idempotent per experiment; `count` tallies repeat completions). */
+export async function recordLabCompletion(expId: string): Promise<void> {
+  try {
+    const prev = await db.labCompletions.get(expId);
+    await db.labCompletions.put({expId, completedAt: Date.now(), count: (prev?.count ?? 0) + 1});
+  } catch {
+    /* storage may be unavailable; progress simply stays unrecorded */
+  }
+}
+
+/** Set of experiment ids with at least one recorded completion. Empty on first visit. */
+export function useLabCompletions(): {completed: Set<string>; ready: boolean} {
+  const [completed, setCompleted] = useState<Set<string>>(new Set());
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    let live = true;
+    db.labCompletions.toArray().then(rows => {
+      if (!live) return;
+      setCompleted(new Set(rows.map(r => r.expId)));
+      setReady(true);
+    }).catch(() => { if (live) setReady(true); });
+    return () => { live = false; };
+  }, []);
+  return {completed, ready};
+}
+
 export function useProgress(): {progress: ProgressSnapshot; ready: boolean; refresh: () => void} {
   const [progress, setProgress] = useState<ProgressSnapshot>(emptyProgress);
   const [ready, setReady] = useState(false);
