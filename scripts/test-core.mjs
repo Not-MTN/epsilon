@@ -149,3 +149,65 @@ console.log('مدار: موازی، مقاومت داخلی و فیوز — ok')
   }
 }
 console.log('ژنتیک و هذلولی — ok');
+// ── Sprint 3: server crypto, sessions, OTP, sync merge ──
+const crypto3 = await loadTs('../src/lib/server/crypto.ts');
+const syncM = await loadTs('../src/lib/sync.ts');
+const rl = await loadTs('../src/lib/server/rateLimit.ts');
+{
+  const h = await crypto3.hashPassword('correct horse 9');
+  const parts = h.split('$');
+  assert.equal(parts[0], 'scrypt');
+  assert.equal(Buffer.from(parts[4], 'base64url').length, 16, 'scrypt salt is 16 bytes');
+  assert.equal(await crypto3.verifyPassword('correct horse 9', h), true);
+  assert.equal(await crypto3.verifyPassword('correct horse 8', h), false);
+  assert.equal(await crypto3.verifyPassword('x', 'bcrypt$junk'), false);
+  assert.notEqual(h, await crypto3.hashPassword('correct horse 9'), 'fresh salt each hash');
+}
+{
+  const secret = 'test-secret-that-is-long-enough-123456';
+  const now = 1_000_000;
+  const tok = crypto3.signToken({sub: 'u1', ver: 0, exp: now + 60}, secret);
+  assert.equal(crypto3.verifyToken(tok, secret, now)?.sub, 'u1', 'valid token accepted');
+  assert.equal(crypto3.verifyToken(tok, secret, now + 61), null, 'expired token rejected');
+  assert.equal(crypto3.verifyToken(tok, 'other-secret-also-long-enough-xxxxxxxx', now), null, 'wrong secret rejected');
+  const [b] = tok.split('.');
+  const forged = b + '.' + crypto3.signToken({sub: 'admin', exp: now + 60}, 'a'.repeat(32)).split('.')[1];
+  assert.equal(crypto3.verifyToken(forged, secret, now), null, 'tampered payload rejected');
+  assert.equal(crypto3.verifyToken(undefined, secret, now), null);
+}
+{
+  const secret = 'otp-secret-that-is-long-enough-123456';
+  for (let i = 0; i < 200; i++) assert.match(crypto3.generateOtp(), /^\d{5}$/, 'OTP is 5 digits');
+  const h = crypto3.hashOtp('01234', 'verify', 'A@Example.com', secret);
+  assert.equal(crypto3.otpMatches('01234', 'verify', 'a@example.com', secret, h), true, 'case-insensitive email binding');
+  assert.equal(crypto3.otpMatches('01234', 'reset', 'a@example.com', secret, h), false, 'purpose-bound');
+  assert.equal(crypto3.otpMatches('01235', 'verify', 'a@example.com', secret, h), false);
+  assert.notEqual(h, '01234', 'stored form is not the code');
+  const t0 = 5_000;
+  const exp = t0 + 10 * 60 * 1000;
+  assert.equal(crypto3.isExpired(exp, exp - 1), false, 'OTP live just before 10 min');
+  assert.equal(crypto3.isExpired(exp, exp), true, 'OTP expires at 10 min');
+}
+{
+  const r = [1, 2, 3].map(() => rl.hit('k', 3, 1000, 0));
+  assert.deepEqual(r.map(x => x.ok), [true, true, true]);
+  assert.equal(rl.hit('k', 3, 1000, 10).ok, false, 'fourth hit inside window blocked');
+  assert.equal(rl.hit('k', 3, 1000, 1001).ok, true, 'window slides');
+}
+{
+  const a = syncM.parseSnapshot({lessonSteps: {s1: {done: true, at: 5}}, reviews: [{id: 'r1', cardId: 'c', reviewedAt: 10}]});
+  const b = syncM.parseSnapshot({lessonSteps: {s1: {done: false, at: 99}, s2: {done: true, at: 7}}, reviews: [{id: 'r1', cardId: 'c', reviewedAt: 20, rating: 'good'}, {id: 'r2', cardId: 'd', reviewedAt: 3}]});
+  const m = syncM.mergeSnapshots(a, b);
+  assert.equal(m.lessonSteps.s1.done, true, 'a completed step is never un-done by stale copy');
+  assert.equal(m.lessonSteps.s2.done, true, 'set-union keeps remote-only steps');
+  assert.equal(m.reviews.length, 2, 'union by id');
+  assert.equal(m.reviews.find(r => r.id === 'r1').rating, 'good', 'newer review wins per id');
+  const lab = syncM.mergeLabCompletions([{expId: 'x', completedAt: 50, count: 2}], [{expId: 'x', completedAt: 40, count: 1}, {expId: 'y', completedAt: 1, count: 1}]);
+  assert.deepEqual(lab, [{expId: 'x', completedAt: 40, count: 2}, {expId: 'y', completedAt: 1, count: 1}]);
+  const p1 = {name: 'old', track: 'math', grade: 10, updatedAt: 1};
+  const p2 = {name: 'new', track: 'math', grade: 11, updatedAt: 9};
+  assert.equal(syncM.mergeSnapshots({...syncM.EMPTY_SNAPSHOT, profile: p1}, {...syncM.EMPTY_SNAPSHOT, profile: p2}).profile.name, 'new', 'profile LWW');
+  assert.equal(syncM.parseSnapshot('nope'), null, 'non-object rejected');
+  assert.equal(syncM.parseSnapshot({reviews: [{cardId: 'no-id'}]}).reviews.length, 0, 'records without id dropped');
+}
+console.log('سرور: scrypt، نشست، OTP، ادغام همگام‌سازی — ok');
